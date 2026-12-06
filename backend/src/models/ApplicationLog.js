@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 
 const applicationLogSchema = new mongoose.Schema({
+  userId: {
+    type: String,
+    index: true,
+    default: 'default_farmer'
+  },
   date: {
     type: Date,
     default: Date.now

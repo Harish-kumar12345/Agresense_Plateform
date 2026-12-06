@@ -53,9 +53,12 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
   const [error, setError] = useState("");
 
   // Forgot / Reset Password state
-  const { resetPassword } = useAuth();
+  const { requestPasswordResetOtp, resetPassword } = useAuth();
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetOtp, setResetOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmResetPassword, setConfirmResetPassword] = useState("");
   const [resetLoading, setResetLoading] = useState(false);
@@ -80,11 +83,32 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
 
   const handleOpenResetModal = () => {
     setResetEmail(email.trim().toLowerCase());
+    setResetOtp("");
+    setOtpSent(false);
     setNewPassword("");
     setConfirmResetPassword("");
     setResetError("");
     setResetSuccess("");
     setShowResetModal(true);
+  };
+
+  const handleSendResetOtp = async () => {
+    setResetError("");
+    setResetSuccess("");
+    if (!resetEmail.trim()) {
+      setResetError("Please enter your registered email address first.");
+      return;
+    }
+    setOtpSending(true);
+    try {
+      const res = await requestPasswordResetOtp(resetEmail.trim().toLowerCase());
+      setOtpSent(true);
+      setResetSuccess(res.message || "Verification OTP sent to your email.");
+    } catch (err: any) {
+      setResetError(err.message || "Failed to send verification OTP.");
+    } finally {
+      setOtpSending(false);
+    }
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
@@ -95,6 +119,12 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
 
     if (!resetEmail) {
       setResetError("Please enter your registered email address.");
+      setResetLoading(false);
+      return;
+    }
+
+    if (!resetOtp.trim()) {
+      setResetError("Please enter the 6-digit verification OTP sent to your email.");
       setResetLoading(false);
       return;
     }
@@ -112,7 +142,7 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
     }
 
     try {
-      const res = await resetPassword(resetEmail.trim().toLowerCase(), newPassword);
+      const res = await resetPassword(resetEmail.trim().toLowerCase(), newPassword, resetOtp.trim());
       setResetSuccess(res.message || "Password reset successfully! You can now log in.");
       setEmail(resetEmail.trim().toLowerCase());
       setPassword(newPassword);
@@ -346,15 +376,39 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
               <form onSubmit={handleResetPassword} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">Registered Email</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="flex-1 px-3.5 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white focus:border-emerald-500 outline-none"
+                      placeholder="Enter your email"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSendResetOtp}
+                      disabled={otpSending}
+                      className="px-3 py-2.5 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 hover:bg-sky-500/30 text-xs font-semibold transition-colors disabled:opacity-50 shrink-0"
+                    >
+                      {otpSending ? "Sending..." : otpSent ? "Resend OTP" : "Send OTP"}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Verification OTP</label>
                   <input
-                    type="email"
-                    value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white focus:border-emerald-500 outline-none"
-                    placeholder="Enter your email"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={resetOtp}
+                    onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))}
+                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white tracking-widest font-mono focus:border-emerald-500 outline-none"
+                    placeholder="6-digit OTP from email"
                     required
                   />
                 </div>

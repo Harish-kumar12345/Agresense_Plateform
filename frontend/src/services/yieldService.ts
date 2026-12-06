@@ -56,7 +56,9 @@ export type YieldPredictionResult = {
   confidence_score?: number;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+import { API_ORIGIN } from './apiClient';
+
+const API_BASE = API_ORIGIN;
 
 export const yieldService = {
   /**

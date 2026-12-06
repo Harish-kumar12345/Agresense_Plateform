@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_URL } from './apiClient';
 
 export type SoilData = {
   ph: number;
@@ -107,7 +108,7 @@ export const soilService = {
     // Fetch genuine Indian Soil Health Card District Profile from backend API
     let districtProfile: any = null;
     try {
-      const profileRes = await axios.get(`/api/soil/district-profile?lat=${lat}&lon=${lon}`, { timeout: 3000 });
+      const profileRes = await axios.get(`${API_URL}/soil/district-profile?lat=${lat}&lon=${lon}`, { timeout: 3000 });
       if (profileRes.data?.success && profileRes.data.profile) {
         districtProfile = profileRes.data.profile;
       }
@@ -178,10 +179,10 @@ export const soilService = {
     const targetCrop = crop || 'Crop';
     const { ph, moisture, nitrogen: N, phosphorus: P, potassium: K, organic_matter: OC } = soil;
 
-    // 1. Nutrient Status Classifications
-    const nitrogenStatus: 'Low' | 'Optimal' | 'High' = N < 50 ? 'Low' : N <= 90 ? 'Optimal' : 'High';
-    const phosphorusStatus: 'Low' | 'Optimal' | 'High' = P < 30 ? 'Low' : P <= 70 ? 'Optimal' : 'High';
-    const potassiumStatus: 'Low' | 'Optimal' | 'High' = K < 50 ? 'Low' : K <= 110 ? 'Optimal' : 'High';
+    // 1. Nutrient Status Classifications (ICAR Soil Health Card kg/ha standards)
+    const nitrogenStatus: 'Low' | 'Optimal' | 'High' = N < 280 ? 'Low' : N <= 560 ? 'Optimal' : 'High';
+    const phosphorusStatus: 'Low' | 'Optimal' | 'High' = P < 10 ? 'Low' : P <= 25 ? 'Optimal' : 'High';
+    const potassiumStatus: 'Low' | 'Optimal' | 'High' = K < 108 ? 'Low' : K <= 280 ? 'Optimal' : 'High';
     const phStatus: 'Acidic' | 'Optimal' | 'Alkaline' = ph < 6.0 ? 'Acidic' : ph <= 7.5 ? 'Optimal' : 'Alkaline';
     const moistureStatus: 'Deficient' | 'Optimal' | 'Waterlogged' = moisture < 25 ? 'Deficient' : moisture <= 45 ? 'Optimal' : 'Waterlogged';
     const organicCarbonStatus: 'Low' | 'Medium' | 'High' = OC < 0.5 ? 'Low' : OC <= 1.2 ? 'Medium' : 'High';
@@ -236,10 +237,10 @@ export const soilService = {
     else if (cropLC.includes('mustard')) cropBaseRDF = { N: 80, P: 40, K: 40 };
     else if (cropLC.includes('pulse') || cropLC.includes('gram') || cropLC.includes('soybean')) cropBaseRDF = { N: 30, P: 60, K: 40 };
 
-    // Calibrate required nutrients by soil test levels
-    const reqP = Math.max(15, Math.round(cropBaseRDF.P * (P < 30 ? 1.25 : P > 70 ? 0.75 : 1.0)));
-    const reqK = Math.max(15, Math.round(cropBaseRDF.K * (K < 50 ? 1.25 : K > 110 ? 0.75 : 1.0)));
-    const reqN = Math.max(20, Math.round(cropBaseRDF.N * (N < 50 ? 1.25 : N > 90 ? 0.75 : 1.0)));
+    // Calibrate required nutrients by ICAR soil test kg/ha levels
+    const reqP = Math.max(15, Math.round(cropBaseRDF.P * (P < 10 ? 1.25 : P > 25 ? 0.75 : 1.0)));
+    const reqK = Math.max(15, Math.round(cropBaseRDF.K * (K < 108 ? 1.25 : K > 280 ? 0.75 : 1.0)));
+    const reqN = Math.max(20, Math.round(cropBaseRDF.N * (N < 280 ? 1.25 : N > 560 ? 0.75 : 1.0)));
 
     const dapKg = Math.round(reqP / 0.46);
     const dapBags = Math.round((dapKg / 50) * 10) / 10;

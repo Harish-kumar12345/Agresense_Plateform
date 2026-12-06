@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { LogIn, ShieldCheck, Mail, Lock, Loader2 } from 'lucide-react';
-
-const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+import { API_ORIGIN as backendUrl } from '../services/apiClient';
 
 export const OfficerLogin = ({ onToken }: { onToken: (t: string) => void }) => {
   const [email, setEmail] = useState('');

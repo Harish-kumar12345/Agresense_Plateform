@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import type { Role } from '../components/RoleContext'
-
-const API_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001'
+import { API_ORIGIN as API_URL } from '../services/apiClient'
 
 interface User {
   id: string
@@ -24,7 +23,8 @@ interface AuthContextType {
     role?: Role,
     extraFields?: Record<string, string>
   ) => Promise<void>
-  resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message: string }>
+  requestPasswordResetOtp: (email: string) => Promise<{ success: boolean; message: string }>
+  resetPassword: (email: string, newPassword: string, otp?: string, currentPassword?: string) => Promise<{ success: boolean; message: string }>
   logout: () => Promise<void>
   continueAsGuest: () => void
   getAuthHeaders: () => Record<string, string>
@@ -186,14 +186,39 @@ export function AuthProvider({ children }: { children: any }) {
     });
   };
 
-  const resetPassword = async (email: string, newPassword: string) => {
+  const requestPasswordResetOtp = async (email: string) => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}/api/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+    } catch (networkErr) {
+      throw new Error('Cannot reach server. Please check if the backend is running.');
+    }
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to send verification OTP');
+    }
+    return data;
+  };
+
+  const resetPassword = async (email: string, newPassword: string, otp?: string, currentPassword?: string) => {
     const cleanEmail = (email || '').trim().toLowerCase();
     let res: Response;
     try {
       res = await fetch(`${API_URL}/api/auth/reset-password`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail, newPassword })
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          email: cleanEmail,
+          newPassword,
+          ...(otp ? { otp: otp.trim() } : {}),
+          ...(currentPassword !== undefined ? { currentPassword } : {})
+        })
       });
     } catch (networkErr) {
       throw new Error('Cannot reach server. Please check if the backend is running.');
@@ -232,6 +257,7 @@ export function AuthProvider({ children }: { children: any }) {
     isGuest,
     login,
     signup,
+    requestPasswordResetOtp,
     resetPassword,
     logout,
     continueAsGuest,

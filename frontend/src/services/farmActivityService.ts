@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_URL } from './apiClient';
 import {
   lookupCropDuration,
   getPhenologicalStage,
@@ -123,7 +124,7 @@ export type LiveHarvestPlan = {
   updated_at: string;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+const API_BASE = API_URL;
 const STORAGE_ACTIVITIES_KEY = 'agrisense_farm_activities';
 const STORAGE_HARVEST_KEY = 'agrisense_harvest_records';
 
