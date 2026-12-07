@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { API_URL } from './apiClient';
+import { API_PREFIX } from './apiClient';
 
 export interface CropPriceRecord {
   crop: string;
@@ -65,7 +65,7 @@ export interface RevenueEstimate {
   insightSummary: string;
 }
 
-const API_BASE = API_URL;
+const API_BASE = API_PREFIX;
 const STORAGE_ALERTS_KEY = 'agrisense_crop_price_alerts';
 
 export const cropPriceService = {

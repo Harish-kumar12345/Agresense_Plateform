@@ -391,9 +391,11 @@ async function getOfficerFarmsOverview(req, res) {
   try {
     console.log('👮 Fetching Officer Farms Overview Telemetry with Calibration & Explainability...');
 
+    const isDbConnected = mongoose.connection.readyState === 1;
     let dbFarms = [];
+    let dbQuerySucceeded = false;
     try {
-      if (mongoose.connection.readyState === 1) {
+      if (isDbConnected) {
         const { Farm } = require('../models/Farm');
         const rawFarms = await Farm.find().lean();
         const allUsers = await User.find({ role: 'farmer' }).lean();
@@ -401,7 +403,7 @@ async function getOfficerFarmsOverview(req, res) {
         allUsers.forEach(u => { userMap[u._id.toString()] = u; });
 
         dbFarms = rawFarms.map(f => {
-          const user = userMap[f.farmer_id] || null;
+          const user = userMap[String(f.farmer_id)] || null;
           const crop = f.crop || 'Rice (Paddy)';
           const soilType = f.soil_type || 'Clay Loam';
           const isCalibrated = soilType.toLowerCase().includes('clay') || soilType.toLowerCase().includes('alluvial') || soilType.toLowerCase().includes('loam');
@@ -503,17 +505,20 @@ async function getOfficerFarmsOverview(req, res) {
             }
           };
         });
+        dbQuerySucceeded = true;
       }
     } catch (e) {
       console.warn('DB Farm query fallback:', e.message);
     }
 
-    // Include any inMemoryFarms from farm router if available
-    try {
-      const farmRouter = require('../routes/farm');
-      if (farmRouter && Array.isArray(farmRouter.inMemoryFarms)) {
-        farmRouter.inMemoryFarms.forEach(f => {
-          if (!dbFarms.some(existing => existing.farm_id === f.farm_id)) {
+    // Only use demo/in-memory seed farms when MongoDB is disconnected or unavailable
+    let allFarms = dbFarms;
+    if (!dbQuerySucceeded) {
+      const fallbackFarms = [];
+      try {
+        const farmRouter = require('../routes/farm');
+        if (farmRouter && Array.isArray(farmRouter.inMemoryFarms)) {
+          farmRouter.inMemoryFarms.forEach(f => {
             let district = f.district || '';
             let state = f.state || '';
             if (f.location_name) {
@@ -535,7 +540,7 @@ async function getOfficerFarmsOverview(req, res) {
             const areaHa = Number(f.area_hectares) || 2.5;
             const yieldTha = 5.2;
 
-            dbFarms.push({
+            fallbackFarms.push({
               farm_id: f.farm_id,
               farm_name: f.farm_name,
               farmer_name: f.farmer_name || 'Ramesh Kumar',
@@ -567,8 +572,8 @@ async function getOfficerFarmsOverview(req, res) {
               weather_humidity: 64,
               weather_description: 'Clear Sky',
               last_updated: f.created_at || new Date().toISOString(),
-              is_live: true,
-              data_origin: 'LIVE',
+              is_live: false,
+              data_origin: 'DEMO',
               model_calibration: {
                 calibrated_region: 'Indo-Gangetic Alluvial Plain',
                 calibrated_soil: f.soil_type || 'Clay Loam',
@@ -592,19 +597,25 @@ async function getOfficerFarmsOverview(req, res) {
                 ]
               }
             });
-          }
-        });
+          });
+        }
+      } catch (inMemErr) {
+        console.warn('inMemoryFarms error:', inMemErr.message);
       }
-    } catch (inMemErr) {
-      console.warn('inMemoryFarms error:', inMemErr.message);
+
+      const baseFarms = (registeredFarmsRegistry.length > 0 ? registeredFarmsRegistry : []).map(b => ({
+        ...b,
+        is_live: false,
+        data_origin: 'DEMO'
+      }));
+
+      allFarms = [
+        ...fallbackFarms,
+        ...baseFarms.filter(b => !fallbackFarms.some(d => d.farm_id === b.farm_id))
+      ];
     }
 
-    // Persistent Database-Backed Farmer/Farm Registry
-    const baseFarms = registeredFarmsRegistry.length > 0 ? registeredFarmsRegistry : [];
-
-    const allFarms = [...dbFarms, ...baseFarms.filter(b => !dbFarms.some(d => d.farm_id === b.farm_id))];
-
-    const totalFarmers = new Set(allFarms.map(f => f.farmer_name)).size;
+    const totalFarmers = new Set(allFarms.map(f => f.farmer_id || f.farmer_name)).size;
     const totalFarms = allFarms.length;
     const totalAreaHectares = Math.round(allFarms.reduce((sum, f) => sum + (Number(f.area_hectares) || 0), 0) * 10) / 10;
 
