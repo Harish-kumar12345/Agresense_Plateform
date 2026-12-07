@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_PREFIX } from './apiClient';
 
 export type GeoJSONPolygon = {
   type: 'Feature';
@@ -28,7 +29,7 @@ export type FarmData = {
   created_at?: string;
 };
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+const API_BASE_URL = API_PREFIX;
 const STORAGE_KEY = 'agrisense_saved_farms';
 
 // Helper: get auth headers if a token exists

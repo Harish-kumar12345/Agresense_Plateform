@@ -1,6 +1,12 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+const rawEnvUrl = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+
+// Normalize origin so env vars work whether or not a trailing slash or `/api` suffix was provided
+export const API_ORIGIN: string = String(rawEnvUrl).trim().replace(/\/+$/, '').replace(/\/api$/i, '');
+export const API_PREFIX: string = `${API_ORIGIN}/api`;
+
+const API_BASE_URL = API_ORIGIN;
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,

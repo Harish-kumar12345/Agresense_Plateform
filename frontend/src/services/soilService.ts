@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_PREFIX } from './apiClient';
 
 export type SoilData = {
   ph: number;
@@ -107,7 +108,7 @@ export const soilService = {
     // Fetch genuine Indian Soil Health Card District Profile from backend API
     let districtProfile: any = null;
     try {
-      const profileRes = await axios.get(`/api/soil/district-profile?lat=${lat}&lon=${lon}`, { timeout: 3000 });
+      const profileRes = await axios.get(`${API_PREFIX}/soil/district-profile?lat=${lat}&lon=${lon}`, { timeout: 3000 });
       if (profileRes.data?.success && profileRes.data.profile) {
         districtProfile = profileRes.data.profile;
       }
