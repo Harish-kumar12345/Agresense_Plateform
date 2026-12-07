@@ -89,9 +89,9 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
       setAnalysis(data);
 
       if (data && data.soilData) {
-        setInputN(data.soilData.nitrogen || 70);
-        setInputP(data.soilData.phosphorus || 50);
-        setInputK(data.soilData.potassium || 80);
+        setInputN(data.soilData.nitrogen || 190);
+        setInputP(data.soilData.phosphorus || 25);
+        setInputK(data.soilData.potassium || 215);
         setInputPh(data.soilData.ph || 6.5);
         setInputMoisture(data.soilData.moisture || 35);
         setInputOrganic(data.soilData.organic_matter || 1.8);
@@ -200,33 +200,33 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
     return 'emerald';
   };
 
-  // NPK Comparison Data (Current vs Ideal Target Benchmark)
+  // NPK Comparison Data (Current vs ICAR Optimal Benchmark in kg/ha)
   const npkComparisonData = [
     {
       nutrient: 'Nitrogen (N)',
       current: soilData.nitrogen || 0,
-      ideal: 90,
+      ideal: 280,
       unit: 'kg/ha'
     },
     {
       nutrient: 'Phosphorus (P)',
       current: soilData.phosphorus || 0,
-      ideal: 50,
+      ideal: 25,
       unit: 'kg/ha'
     },
     {
       nutrient: 'Potassium (K)',
       current: soilData.potassium || 0,
-      ideal: 85,
+      ideal: 280,
       unit: 'kg/ha'
     }
   ];
 
-  // Radar chart representation
+  // Radar chart representation (scaled to ICAR Soil Health Card kg/ha ranges)
   const radarData = [
-    { subject: 'Nitrogen', current: Math.min(100, Math.round((soilData.nitrogen / 120) * 100)), ideal: 80 },
-    { subject: 'Phosphorus', current: Math.min(100, Math.round((soilData.phosphorus / 60) * 100)), ideal: 80 },
-    { subject: 'Potassium', current: Math.min(100, Math.round((soilData.potassium / 100) * 100)), ideal: 85 },
+    { subject: 'Nitrogen', current: Math.min(100, Math.round((soilData.nitrogen / 350) * 100)), ideal: 80 },
+    { subject: 'Phosphorus', current: Math.min(100, Math.round((soilData.phosphorus / 31.25) * 100)), ideal: 80 },
+    { subject: 'Potassium', current: Math.min(100, Math.round((soilData.potassium / 330) * 100)), ideal: 85 },
     { subject: 'Moisture', current: Math.min(100, soilData.moisture * 2), ideal: 70 },
     { subject: 'pH Balance', current: Math.min(100, Math.round((soilData.ph / 8) * 100)), ideal: 80 }
   ];
@@ -534,7 +534,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
               <div className="text-lg font-black text-white font-mono">
                 {soilData.nitrogen} <span className="text-xs text-slate-300 font-normal">kg/ha</span>
               </div>
-              <p className="text-[11px] text-slate-300">Target benchmark: 90 kg/ha</p>
+              <p className="text-[11px] text-slate-300">ICAR Optimal: 280–560 kg/ha</p>
             </div>
             <Badge variant={getStatusBadgeVariant(nutrientStatus.nitrogenStatus)} size="sm">
               {nutrientStatus.nitrogenStatus}
@@ -551,7 +551,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
               <div className="text-lg font-black text-white font-mono">
                 {soilData.phosphorus} <span className="text-xs text-slate-300 font-normal">kg/ha</span>
               </div>
-              <p className="text-[11px] text-slate-300">Target benchmark: 50 kg/ha</p>
+              <p className="text-[11px] text-slate-300">ICAR Optimal: 10–25 kg/ha</p>
             </div>
             <Badge variant={getStatusBadgeVariant(nutrientStatus.phosphorusStatus)} size="sm">
               {nutrientStatus.phosphorusStatus}
@@ -568,7 +568,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
               <div className="text-lg font-black text-white font-mono">
                 {soilData.potassium} <span className="text-xs text-slate-300 font-normal">kg/ha</span>
               </div>
-              <p className="text-[11px] text-slate-300">Target benchmark: 85 kg/ha</p>
+              <p className="text-[11px] text-slate-300">ICAR Optimal: 108–280 kg/ha</p>
             </div>
             <Badge variant={getStatusBadgeVariant(nutrientStatus.potassiumStatus)} size="sm">
               {nutrientStatus.potassiumStatus}

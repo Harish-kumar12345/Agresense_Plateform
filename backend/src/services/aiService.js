@@ -103,10 +103,12 @@ async function retrieveContext(userText, farmContext = null) {
         const { FarmActivity } = require('../models/FarmActivity');
         const actQuery = {};
         if (fcCrop) {
-          actQuery.crop = new RegExp(`^${fcCrop}$`, 'i');
+          const escCrop = String(fcCrop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          actQuery.crop = new RegExp(`^${escCrop}$`, 'i');
         }
         if (fcFarm) {
-          actQuery.field_name = new RegExp(fcFarm, 'i');
+          const escFarm = String(fcFarm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          actQuery.field_name = new RegExp(escFarm, 'i');
         }
 
         if (fcCrop || fcFarm) {
@@ -125,10 +127,12 @@ async function retrieveContext(userText, farmContext = null) {
         const { HarvestRecord } = require('../models/HarvestRecord');
         const harvQuery = {};
         if (fcCrop) {
-          harvQuery.crop = new RegExp(`^${fcCrop}$`, 'i');
+          const escCrop = String(fcCrop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          harvQuery.crop = new RegExp(`^${escCrop}$`, 'i');
         }
         if (fcFarm) {
-          harvQuery.field_name = new RegExp(fcFarm, 'i');
+          const escFarm = String(fcFarm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          harvQuery.field_name = new RegExp(escFarm, 'i');
         }
 
         if (fcCrop || fcFarm) {
@@ -526,7 +530,7 @@ async function getFallbackDiseaseRecommendation(diseaseName) {
 📞 **Contact**: Your local Krishi Vigyan Kendra (KVK) or agricultural extension officer for region-specific guidance.`;
 }
 
-module.exports = { generateAIResponse, generateChatResponse, testAI, generateDiseaseRecommendation, retrieveContext };
+module.exports = { generateAIResponse, generateChatResponse, getFallbackResponse, testAI, generateDiseaseRecommendation, retrieveContext };
 
 
 

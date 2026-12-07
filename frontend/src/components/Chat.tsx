@@ -26,8 +26,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { ImageUpload } from './ImageUpload';
 import { FarmData, farmService } from '../services/farmService';
 import { Badge } from './ui/Badge';
-
-const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+import { API_ORIGIN as backendUrl } from '../services/apiClient';
 
 type Message = { role: 'user' | 'assistant'; text: string; ts: number };
 

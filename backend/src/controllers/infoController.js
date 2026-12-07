@@ -97,11 +97,10 @@ async function getSchemes(req, res) {
     // Filter by State if requested (include 'All India' central schemes alongside state-specific ones)
     if (state && String(state).toLowerCase() !== 'all') {
       const sLower = String(state).toLowerCase();
-      allSchemes = allSchemes.filter(s =>
-        s.state === 'All India' ||
-        s.state.toLowerCase().includes(sLower) ||
-        sLower.includes(s.state.toLowerCase())
-      );
+      allSchemes = allSchemes.filter(s => {
+        const st = String(s.state || 'All India').toLowerCase();
+        return st === 'all india' || st.includes(sLower) || sLower.includes(st);
+      });
     }
 
     // Filter by Category if requested

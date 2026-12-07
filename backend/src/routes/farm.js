@@ -64,14 +64,18 @@ router.get('/', optionalAuth, async (req, res) => {
 });
 
 // GET /api/farms/:id - Get farm by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    
+    const isOfficer = req.user.role === 'officer';
+
     if (mongoose.connection.readyState === 1) {
       const farm = await Farm.findOne({ $or: [{ farm_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] }).lean();
       if (!farm) {
         return res.status(404).json({ success: false, error: 'Farm not found' });
+      }
+      if (!isOfficer && farm.farmer_id !== req.user.sub && farm.farmer_id !== 'default_farmer') {
+        return res.status(403).json({ success: false, error: 'Access denied to this farm' });
       }
       return res.json({ success: true, data: farm });
     }
@@ -80,6 +84,9 @@ router.get('/:id', async (req, res) => {
     const farm = inMemoryFarms.find(f => f.farm_id === id);
     if (!farm) {
       return res.status(404).json({ success: false, error: 'Farm not found' });
+    }
+    if (!isOfficer && farm.farmer_id !== req.user.sub && farm.farmer_id !== 'default_farmer') {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm' });
     }
     return res.json({ success: true, data: farm, fallback: true });
   } catch (error) {
@@ -176,7 +183,17 @@ router.post('/', requireAuth, async (req, res) => {
 router.put('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    const updateData = req.body;
+    const allowedFields = [
+      'farm_name', 'crop', 'season', 'latitude', 'longitude',
+      'area_hectares', 'area_acres', 'area_sqm', 'area_bigha',
+      'boundary_geojson', 'location_name', 'soil_type', 'irrigation_type'
+    ];
+    const updateData = {};
+    for (const key of allowedFields) {
+      if (req.body && req.body[key] !== undefined) {
+        updateData[key] = req.body[key];
+      }
+    }
     const isOfficer = req.user.role === 'officer';
 
     if (mongoose.connection.readyState === 1) {

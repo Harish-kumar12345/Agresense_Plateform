@@ -9,10 +9,11 @@ function initChatSockets(io) {
 
     // Join room per user/session  
     socket.on('join', ({ roomId }) => {
-      if (roomId) {
-        socket.join(roomId);
-        console.log(`🏠 User ${socket.id} joined room ${roomId}`);
-        socket.emit('joined_room', { roomId });
+      if (typeof roomId === 'string' && roomId.trim() && roomId.length <= 128) {
+        const cleanRoom = roomId.trim();
+        socket.join(cleanRoom);
+        console.log(`🏠 User ${socket.id} joined room ${cleanRoom}`);
+        socket.emit('joined_room', { roomId: cleanRoom });
       }
     });
 
@@ -87,11 +88,12 @@ function initChatSockets(io) {
           const mongoose = require('mongoose');
           if (mongoose.connection.readyState === 1) {
             Query.create({
+              userId: mongoose.Types.ObjectId.isValid(userId) ? userId : null,
               text,
               response: aiResponse,
-              farmer_id: userId || 'anonymous',
               status: 'answered',
               metadata: {
+                farmer_id: userId || 'anonymous',
                 crop: enrichedContext?.crop,
                 farm_name: enrichedContext?.farm_name,
                 location: enrichedContext?.location,

@@ -52,8 +52,7 @@ import { OfficerAuditLog } from './Officer/OfficerAuditLog';
 import { OfficerAlertPreferencesView } from './Officer/OfficerAlertPreferencesView';
 import { OfficerQueriesView } from './Officer/OfficerQueriesView';
 import { exportFarmsToCsv, exportSingleFarmReportCsv } from '../utils/officerCsvExport';
-
-const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+import { API_ORIGIN as backendUrl } from '../services/apiClient';
 
 const createRiskIcon = (color: string) => {
   return L.divIcon({

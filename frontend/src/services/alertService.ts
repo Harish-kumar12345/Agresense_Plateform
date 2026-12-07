@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_ORIGIN } from './apiClient';
 
 export type AlertType = 'weather' | 'soil' | 'disease' | 'crop_gdd' | 'yield' | 'inventory' | 'market';
 export type AlertSeverity = 'Info' | 'Warning' | 'High' | 'Critical';
@@ -22,7 +23,7 @@ export type SmartAlert = {
   created_at?: string;
 };
 
-const backendUrl = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+const backendUrl = API_ORIGIN;
 const LOCAL_STORAGE_KEY = 'agrisense_smart_alerts_cache';
 const DISMISSED_STORAGE_KEY = 'agrisense_dismissed_alerts_cache';
 const SOUND_MUTED_KEY = 'agrisense_alerts_sound_muted';
@@ -142,7 +143,7 @@ export const alertService = {
           if (existing) {
             mergedAlerts.push({ ...raw, status: existing.status });
           } else {
-            mergedAlerts.push({ ...raw, status: 'unread' });
+            mergedAlerts.push({ ...raw, status: raw.status || 'unread' });
           }
         }
 
@@ -349,56 +350,46 @@ export const alertService = {
       });
     }
 
-    // Disease condition
-    candidateAlerts.push({
-      _id: `alt_d_${today}`,
-      farm_id: farmId,
-      farm_name: farmName,
-      crop,
-      alert_type: 'disease',
-      severity: 'Critical',
-      title: 'Elevated Pathogen Vector — Rice Blast Risk (82%)',
-      reason: 'Fungal spore incubation model detected high humidity and canopy dew persistence.',
-      recommended_action: 'Inspect lower leaf sheaths immediately and apply recommended copper oxychloride or bio-fungicide.',
-      status: 'unread',
-      dedup_key: `${farmId}_disease_rice_blast_${today}`,
-      target_module: 'disease',
-      createdAt: new Date().toISOString()
-    });
+    // Disease condition (only trigger when live riskScore >= 60)
+    const diseaseScore = Number(telemetry?.disease?.riskScore ?? 0);
+    if (diseaseScore >= 60) {
+      const diseaseName = telemetry?.disease?.name || `${crop} Fungal Risk`;
+      candidateAlerts.push({
+        _id: `alt_d_${today}`,
+        farm_id: farmId,
+        farm_name: farmName,
+        crop,
+        alert_type: 'disease',
+        severity: diseaseScore >= 75 ? 'Critical' : 'High',
+        title: `Elevated Pathogen Risk — ${diseaseName} (${Math.round(diseaseScore)}%)`,
+        reason: `Disease risk model reported ${Math.round(diseaseScore)}% risk for ${crop} under current humidity/temperature.`,
+        recommended_action: 'Inspect lower leaf sheaths immediately and apply recommended bio-fungicide or CIBRC-approved treatment.',
+        status: 'unread',
+        dedup_key: `${farmId}_disease_risk_${today}`,
+        target_module: 'disease',
+        createdAt: new Date().toISOString()
+      });
+    }
 
-    // Inventory condition
-    candidateAlerts.push({
-      _id: `alt_i_${today}`,
-      farm_id: farmId,
-      farm_name: farmName,
-      crop,
-      alert_type: 'inventory',
-      severity: 'Warning',
-      title: 'Urea Fertilizer Stock Below Minimum Threshold',
-      reason: 'Urea inventory balance has reached 25 kg (safety reserve threshold: 50 kg).',
-      recommended_action: 'Place replenishment order at nearest Krishi Seva Kendra ahead of the next tillering application.',
-      status: 'unread',
-      dedup_key: `${farmId}_inventory_urea_${today}`,
-      target_module: 'inventory',
-      createdAt: new Date().toISOString()
-    });
-
-    // Market condition
-    candidateAlerts.push({
-      _id: `alt_m_${today}`,
-      farm_id: farmId,
-      farm_name: farmName,
-      crop,
-      alert_type: 'market',
-      severity: 'Info',
-      title: `APMC Mandi Rate Surge for ${crop}`,
-      reason: `Current trading price at Ghaziabad Mandi rose +6.8% to ₹2,480/quintal against MSP benchmark.`,
-      recommended_action: 'Consider scheduling harvest logistics to capitalize on favorable mandi spot market rates.',
-      status: 'unread',
-      dedup_key: `${farmId}_market_price_${today}`,
-      target_module: 'prices',
-      createdAt: new Date().toISOString()
-    });
+    // Soil moisture / pH condition (only trigger when telemetry thresholds are breached)
+    const soilMoisture = telemetry?.soil?.moisture;
+    if (typeof soilMoisture === 'number' && soilMoisture < 25) {
+      candidateAlerts.push({
+        _id: `alt_s_${today}`,
+        farm_id: farmId,
+        farm_name: farmName,
+        crop,
+        alert_type: 'soil',
+        severity: 'Warning',
+        title: `Low Soil Moisture (${soilMoisture}%)`,
+        reason: `Root-zone soil moisture dropped to ${soilMoisture}%, risking moisture stress for ${crop}.`,
+        recommended_action: 'Schedule supplemental irrigation during early morning or evening hours.',
+        status: 'unread',
+        dedup_key: `${farmId}_soil_moisture_${today}`,
+        target_module: 'soil',
+        createdAt: new Date().toISOString()
+      });
+    }
 
     // Smart merge: preserve previously marked read statuses and ignore dismissed
     const merged: SmartAlert[] = [];

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_ORIGIN } from './apiClient';
 
 export type PathogenRisk = {
   disease: string;
@@ -33,7 +34,7 @@ export type DiseaseRiskResult = {
   timestamp: string;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const API_BASE = API_ORIGIN;
 
 export const diseaseRiskService = {
   /**

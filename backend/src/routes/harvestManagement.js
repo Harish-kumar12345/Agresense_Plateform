@@ -620,9 +620,10 @@ async function resolveSowingDate(farmId, cropName, explicitDate) {
 
   if (farmId && mongoose.connection.readyState === 1) {
     try {
+      const escCrop = String(cropName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const sowingAct = await FarmActivity.findOne({
         farm_id: farmId,
-        crop: new RegExp('^' + cropName + '$', 'i'),
+        crop: new RegExp('^' + escCrop + '$', 'i'),
         activity_type: 'Sowing'
       }).sort({ date: -1 }).lean();
 
@@ -805,7 +806,8 @@ async function computeLiveHarvestPlan(rawParams = {}) {
   let cycleActivities = Array.isArray(rawParams.activities) ? rawParams.activities : [];
   if (cycleActivities.length === 0 && farmId && mongoose.connection.readyState === 1) {
     try {
-      cycleActivities = await FarmActivity.find({ farm_id: farmId, crop: new RegExp('^' + crop + '$', 'i') })
+      const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      cycleActivities = await FarmActivity.find({ farm_id: farmId, crop: new RegExp('^' + escCrop + '$', 'i') })
         .sort({ date: -1 })
         .lean();
     } catch (e) {}
@@ -950,7 +952,8 @@ async function computeLiveHarvestPlan(rawParams = {}) {
   let recentActivities = [];
   if (farmId && mongoose.connection.readyState === 1) {
     try {
-      recentActivities = await FarmActivity.find({ farm_id: farmId, crop: new RegExp('^' + crop + '$', 'i') })
+      const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      recentActivities = await FarmActivity.find({ farm_id: farmId, crop: new RegExp('^' + escCrop + '$', 'i') })
         .sort({ date: -1 })
         .limit(10)
         .lean();
@@ -1114,7 +1117,10 @@ router.get('/', optionalAuth, async (req, res) => {
     if (mongoose.connection.readyState === 1) {
       const filter = {};
       if (farm_id) filter.farm_id = farm_id;
-      if (crop) filter.crop = new RegExp('^' + crop + '$', 'i');
+      if (crop) {
+        const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.crop = new RegExp('^' + escCrop + '$', 'i');
+      }
 
       const records = await HarvestRecord.find(filter).sort({ updated_at: -1 }).lean();
       if (records.length > 0) {
@@ -1200,11 +1206,13 @@ router.post('/', optionalAuth, async (req, res) => {
     const totalProd = expected_production_tons !== undefined ? Number(expected_production_tons) : Number((yieldPerHa * area).toFixed(2));
     const harvestId = 'harv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
 
+    const cleanCrop = String(crop || '').trim();
+    const cleanField = String(field_name || '').trim();
+    const cleanNotes = String(notes || '').trim();
     const recordData = {
-      harvest_id: harvestId,
       farm_id,
-      field_name: field_name.trim(),
-      crop: crop.trim(),
+      field_name: cleanField,
+      crop: cleanCrop,
       area_hectares: area,
       predicted_yield_tha: yieldPerHa,
       expected_production_tons: totalProd,
@@ -1215,7 +1223,7 @@ router.post('/', optionalAuth, async (req, res) => {
       manual_harvest_date: manual_harvest_date ? new Date(manual_harvest_date) : null,
       harvest_window,
       status,
-      notes: notes.trim(),
+      notes: cleanNotes,
       required_labour: Number(required_labour) || Math.ceil(area * 5),
       storage_requirement_sqft: Number(storage_requirement_sqft) || Math.ceil(totalProd * 15),
       storage_bags_count: Number(storage_bags_count) || Math.ceil(totalProd * 20),
@@ -1225,16 +1233,17 @@ router.post('/', optionalAuth, async (req, res) => {
 
     if (mongoose.connection.readyState === 1) {
       const record = await HarvestRecord.findOneAndUpdate(
-        { farm_id, crop: crop.trim() },
-        { $set: recordData },
+        { farm_id, crop: cleanCrop },
+        { $set: recordData, $setOnInsert: { harvest_id: harvestId } },
         { upsert: true, new: true }
       );
       return res.status(200).json({ success: true, message: 'Harvest record updated successfully', data: record });
     }
 
     // In-memory update
-    const idx = inMemoryHarvestRecords.findIndex(r => r.farm_id === farm_id && r.crop.toLowerCase() === crop.toLowerCase());
+    const idx = inMemoryHarvestRecords.findIndex(r => r.farm_id === farm_id && r.crop.toLowerCase() === cleanCrop.toLowerCase());
     const formattedData = {
+      harvest_id: idx !== -1 ? inMemoryHarvestRecords[idx].harvest_id : harvestId,
       ...recordData,
       sowing_date: recordData.sowing_date ? recordData.sowing_date.toISOString() : null,
       expected_harvest_date: recordData.expected_harvest_date.toISOString(),

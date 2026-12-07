@@ -1,8 +1,10 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const nodemailer = require('nodemailer');
 const { User } = require('../models/User');
-const { requireAuth, getJwtSecret } = require('../middleware/auth');
+const { requireAuth, optionalAuth, getJwtSecret } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -198,36 +200,143 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// POST /api/auth/reset-password — allows user to reset password with email
-router.post('/reset-password', async (req, res) => {
-  try {
-    const { email, newPassword } = req.body;
+// Helper: build SMTP transporter from environment variables
+function createMailTransporter() {
+  const host = process.env.SMTP_HOST;
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!host || !user || !pass) {
+    return null;
+  }
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465 || process.env.SMTP_SECURE === 'true',
+    auth: { user, pass }
+  });
+}
 
-    if (!email || !newPassword) {
-      return res.status(400).json({ error: 'Email and new password are required' });
+// POST /api/auth/forgot-password — send 6-digit OTP to registered email
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const { email } = req.body || {};
+    if (!email) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    const transporter = createMailTransporter();
+    if (!transporter) {
+      return res.status(503).json({
+        error: 'Email OTP service is not configured. Set SMTP_HOST, SMTP_USER, and SMTP_PASS in backend/.env.'
+      });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const user = await User.findOne({
+      email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
+    });
+
+    // Always return generic success message to prevent email enumeration
+    if (!user) {
+      return res.json({
+        success: true,
+        message: 'If an account exists for this email, a 6-digit verification OTP has been sent.'
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    user.resetOtpHash = await bcrypt.hash(otp, 10);
+    user.resetOtpExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+
+    const fromAddr = process.env.SMTP_FROM || process.env.SMTP_USER;
+    await transporter.sendMail({
+      from: fromAddr,
+      to: user.email,
+      subject: 'AgriSense Password Reset Verification Code',
+      text: `Your AgriSense password reset code is: ${otp}\n\nThis code expires in 15 minutes. If you did not request this, ignore this email.`,
+      html: `<p>Your AgriSense password reset verification code is:</p><h2 style="letter-spacing:4px;">${otp}</h2><p>This code expires in <strong>15 minutes</strong>. If you did not request a reset, you can safely ignore this email.</p>`
+    });
+
+    console.log('📧 Password reset OTP sent to:', user.email);
+    res.json({
+      success: true,
+      message: 'If an account exists for this email, a 6-digit verification OTP has been sent.'
+    });
+  } catch (err) {
+    console.error('❌ Forgot password error:', err);
+    res.status(500).json({ error: 'Failed to send password reset OTP. Please try again.' });
+  }
+});
+
+// POST /api/auth/reset-password — allows authenticated user OR valid email OTP verification
+router.post('/reset-password', optionalAuth, async (req, res) => {
+  try {
+    const { email, otp, currentPassword, newPassword } = req.body || {};
+
+    if (!newPassword) {
+      return res.status(400).json({ error: 'New password is required' });
     }
 
     if (String(newPassword).length < 6) {
       return res.status(400).json({ error: 'New password must be at least 6 characters' });
     }
 
-    const cleanEmail = String(email).trim().toLowerCase();
-    const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const user = await User.findOne({ 
-      email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') } 
-    });
+    let user = null;
 
-    if (!user) {
-      return res.status(404).json({ error: `No account found with email "${cleanEmail}".` });
+    if (req.user?.sub) {
+      // Authenticated password change
+      user = await User.findById(req.user.sub);
+      if (!user) {
+        return res.status(404).json({ error: 'Authenticated user account not found.' });
+      }
+      if (email && String(email).trim().toLowerCase() !== user.email.toLowerCase()) {
+        return res.status(403).json({ error: 'Forbidden: you can only reset your own password.' });
+      }
+      if (currentPassword !== undefined) {
+        const validCurrent = await bcrypt.compare(String(currentPassword), user.passwordHash);
+        if (!validCurrent) {
+          return res.status(401).json({ error: 'Current password is incorrect.' });
+        }
+      }
+    } else {
+      // Unauthenticated forgot-password reset: requires email + valid, unexpired OTP
+      if (!email || !otp) {
+        return res.status(401).json({ error: 'Email and verification OTP are required to reset password.' });
+      }
+      const cleanEmail = String(email).trim().toLowerCase();
+      const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      user = await User.findOne({
+        email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
+      });
+
+      if (!user || !user.resetOtpHash || !user.resetOtpExpires) {
+        return res.status(400).json({ error: 'Invalid or expired verification OTP.' });
+      }
+      if (new Date(user.resetOtpExpires).getTime() < Date.now()) {
+        user.resetOtpHash = '';
+        user.resetOtpExpires = null;
+        await user.save();
+        return res.status(400).json({ error: 'Verification OTP has expired. Please request a new code.' });
+      }
+
+      const validOtp = await bcrypt.compare(String(otp).trim(), user.resetOtpHash);
+      if (!validOtp) {
+        return res.status(400).json({ error: 'Invalid verification OTP.' });
+      }
     }
 
     user.passwordHash = await bcrypt.hash(String(newPassword).trim(), 10);
+    user.resetOtpHash = '';
+    user.resetOtpExpires = null;
     await user.save();
 
-    console.log('✅ Password successfully reset for:', user.email);
+    console.log('✅ Password successfully updated for:', user.email);
     res.json({
       success: true,
-      message: `Password has been reset successfully for ${user.email}. You can now log in!`
+      message: `Password has been updated successfully for ${user.email}.`
     });
   } catch (err) {
     console.error('❌ Reset password error:', err);

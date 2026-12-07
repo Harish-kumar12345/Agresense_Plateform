@@ -3,6 +3,9 @@ import { yieldService, YieldPredictionResult } from './yieldService';
 import { diseaseRiskService } from './diseaseRiskService';
 import { cropPriceService } from './cropPriceService';
 import { farmActivityService } from './farmActivityService';
+import { weatherService } from './weatherService';
+import { soilService } from './soilService';
+import { inventoryService } from './inventoryService';
 import { lookupCropDuration, getPhenologicalStage } from './cropStageRules';
 
 export interface FarmAnalyticsData {
@@ -88,31 +91,39 @@ class AnalyticsService {
     const crop = farm?.crop || cropName || 'Rice (Paddy)';
     const areaHa = farm?.area_hectares || 1.5;
 
-    // 2. Fetch AI Yield Telemetry (AUTO-ENRICHED with live weather, soil, GDD)
-    let yieldResult: YieldPredictionResult | null = null;
-    try {
-      yieldResult = await yieldService.predictYieldAuto({
-        crop,
-        farm_area_ha: areaHa,
-        latitude: lat,
-        longitude: lon
-      });
-    } catch (err) {
-      console.warn('Yield prediction fallback for analytics:', err);
-    }
+    // 2. Fetch live Weather, Soil, Yield, Activities, and Inventory Logs in parallel
+    const [wxRes, soilRes, yieldRes, actRes, logsRes] = await Promise.allSettled([
+      weatherService.getLiveWeatherData(lat, lon, crop, farmName),
+      soilService.getSoilAnalysis(lat, lon, farm?.farm_id || 'primary_farm', crop),
+      yieldService.predictYieldAuto({ crop, farm_area_ha: areaHa, latitude: lat, longitude: lon }),
+      farmActivityService.getActivities(farm?.farm_id, crop),
+      inventoryService.getApplicationLogs()
+    ]);
+
+    const liveWeather = wxRes.status === 'fulfilled' ? wxRes.value : null;
+    const liveSoil = soilRes.status === 'fulfilled' ? soilRes.value : null;
+    const yieldResult: YieldPredictionResult | null = yieldRes.status === 'fulfilled' ? yieldRes.value : null;
+    const liveActivities = actRes.status === 'fulfilled' ? actRes.value : [];
+    const liveAppLogs = logsRes.status === 'fulfilled' ? logsRes.value : [];
 
     const predictedYield = yieldResult?.predictedYieldPerHectare || yieldResult?.predicted_yield_tha || 2.8;
     const totalProduction = yieldResult?.totalProductionTons || yieldResult?.expected_production_tons || Math.round(predictedYield * areaHa * 10) / 10;
 
-    // 3. Fetch Disease Risk Telemetry
+    // 3. Fetch Disease Risk Telemetry using live weather and soil
     let diseaseRiskData: any = null;
     try {
       diseaseRiskData = await diseaseRiskService.predictDiseaseRisk({
         crop,
         latitude: lat,
         longitude: lon,
-        weatherData: { temperature_c: 28, relative_humidity: 78 },
-        soilData: { moisture: 58, nitrogen: 45 }
+        weatherData: liveWeather ? {
+          temperature_c: liveWeather.current.temperature_c,
+          relative_humidity: liveWeather.current.relative_humidity
+        } : undefined,
+        soilData: liveSoil ? {
+          moisture: liveSoil.soilData.moisture,
+          nitrogen: liveSoil.soilData.nitrogen
+        } : undefined
       });
     } catch (err) {
       console.warn('Disease risk fallback for analytics:', err);
@@ -121,10 +132,12 @@ class AnalyticsService {
     const overallRiskScore = diseaseRiskData?.overallRiskScore ?? 28;
     const riskLevel = diseaseRiskData?.riskLevel || 'LOW';
 
-    // 4. Fetch Market Rates & Calculate Revenue
+    // 4. Fetch Market Rates & Calculate Revenue using farm's actual state/district
+    const resolvedState = liveWeather?.location?.state || (locName.includes('Kerala') ? 'Kerala' : 'Uttar Pradesh');
+    const resolvedDistrict = liveWeather?.location?.city || locName.split(',')[0].trim();
     let priceData: any = null;
     try {
-      priceData = await cropPriceService.getCropPrices('Kerala', undefined, crop);
+      priceData = await cropPriceService.getCropPrices(resolvedState, resolvedDistrict, crop, lat, lon);
     } catch (err) {
       console.warn('Crop price fallback for analytics:', err);
     }
@@ -216,36 +229,52 @@ class AnalyticsService {
       } catch (e) {}
     }
 
-    // 7. Weather Trend Data (6-day progression)
-    const weatherTrendData = [
-      { day: 'Mon', tempMax: 31, tempMin: 23, humidity: 76, rainProb: 10 },
-      { day: 'Tue', tempMax: 32, tempMin: 24, humidity: 72, rainProb: 15 },
-      { day: 'Wed', tempMax: 30, tempMin: 22, humidity: 82, rainProb: 45 },
-      { day: 'Thu', tempMax: 29, tempMin: 23, humidity: 85, rainProb: 60 },
-      { day: 'Fri', tempMax: 31, tempMin: 24, humidity: 78, rainProb: 20 },
-      { day: 'Sat', tempMax: 32, tempMin: 25, humidity: 74, rainProb: 10 }
-    ];
+    // 7. Weather Trend Data from live Open-Meteo 7-day forecast
+    const weatherTrendData = liveWeather?.daily?.length
+      ? liveWeather.daily.slice(0, 6).map((d) => ({
+          day: d.day_name || new Date(d.date).toLocaleDateString('en-US', { weekday: 'short' }),
+          tempMax: Math.round(d.temp_max_c),
+          tempMin: Math.round(d.temp_min_c),
+          humidity: Math.round(d.humidity ?? liveWeather.current.relative_humidity),
+          rainProb: Math.round(d.precip_probability_max ?? 0)
+        }))
+      : [];
 
-    // 8. Soil Nutrient Status
+    // 8. Soil Nutrient Status from live Soil Health Card + Open-Meteo
+    const sData = liveSoil?.soilData;
     const soilHealthData = {
-      type: farm?.soil_type || 'Clay Loam',
-      moisturePct: 58,
-      ph: 6.5,
-      nitrogenPct: 45,
-      phosphorusPct: 30,
-      potassiumPct: 25,
-      organicMatterPct: 3.2,
+      type: sData?.type || farm?.soil_type || 'Clay Loam',
+      moisturePct: sData?.moisture ?? 34,
+      ph: sData?.ph ?? 7.0,
+      nitrogenPct: sData?.nitrogen ?? 190,
+      phosphorusPct: sData?.phosphorus ?? 25,
+      potassiumPct: sData?.potassium ?? 215,
+      organicMatterPct: sData?.organic_matter ?? 0.65,
       npkStatus: [
-        { nutrient: 'Nitrogen (N)', current: 45, optimal: 50 },
-        { nutrient: 'Phosphorus (P)', current: 30, optimal: 35 },
-        { nutrient: 'Potassium (K)', current: 25, optimal: 40 }
+        { nutrient: 'Nitrogen (N)', current: sData?.nitrogen ?? 190, optimal: 280 },
+        { nutrient: 'Phosphorus (P)', current: sData?.phosphorus ?? 25, optimal: 25 },
+        { nutrient: 'Potassium (K)', current: sData?.potassium ?? 215, optimal: 280 }
       ]
     };
 
-    // 9. Disease Risk Trajectory (30-day simulated progression)
-    const diseaseTrend30Days = Array.from({ length: 10 }, (_, i) => ({
-      date: `Day ${i * 3 + 1}`,
-      riskScore: Math.min(100, Math.max(10, overallRiskScore + Math.floor((Math.random() - 0.5) * 15)))
+    // 9. Disease Risk Trajectory from live diseaseRiskService historicalTrend
+    const diseaseTrend30Days = Array.isArray(diseaseRiskData?.historicalTrend) && diseaseRiskData.historicalTrend.length > 0
+      ? diseaseRiskData.historicalTrend.map((pt: any) => ({
+          date: pt.day || pt.date,
+          riskScore: Math.round(pt.riskScorePct ?? overallRiskScore)
+        }))
+      : [{ date: 'Today', riskScore: Math.round(overallRiskScore) }];
+
+    const fertilizersUsedKg = liveAppLogs
+      .filter((l: any) => l.category === 'Fertilizer')
+      .reduce((sum: number, l: any) => sum + (Number(l.quantity_used) || 0), 0);
+    const pesticidesUsedLiters = liveAppLogs
+      .filter((l: any) => l.category === 'Pesticide')
+      .reduce((sum: number, l: any) => sum + (Number(l.quantity_used) || 0), 0);
+    const activitiesLog = liveActivities.slice(0, 6).map((a: any) => ({
+      activityType: a.activity_type,
+      date: a.date ? String(a.date).split('T')[0] : '',
+      notes: a.notes || a.quantity_details || ''
     }));
 
     return {
@@ -265,9 +294,9 @@ class AnalyticsService {
         historicalSeasons
       },
       weatherTrends: {
-        currentTempC: 28,
-        humidityPct: 78,
-        rainfallMm: 12,
+        currentTempC: liveWeather?.current?.temperature_c ?? 28,
+        humidityPct: liveWeather?.current?.relative_humidity ?? 78,
+        rainfallMm: liveWeather?.current?.precipitation_mm ?? 0,
         trendData: weatherTrendData
       },
       soilHealth: soilHealthData,
@@ -280,19 +309,14 @@ class AnalyticsService {
       diseaseRiskTrajectory: {
         overallRiskScore,
         riskLevel,
-        activeRisksCount: diseaseRiskData?.active_risks?.length || 2,
+        activeRisksCount: diseaseRiskData?.individualRisks?.length ?? diseaseRiskData?.active_risks?.length ?? 0,
         trend30Days: diseaseTrend30Days
       },
       inventoryAndActivities: {
-        fertilizersUsedKg: 150,
-        pesticidesUsedLiters: 4,
-        recentActivitiesCount: 6,
-        activitiesLog: [
-          { activityType: 'Sowing / Planting', date: '2026-06-10', notes: 'Certified paddy seeds sown' },
-          { activityType: 'Basal Fertilization', date: '2026-06-25', notes: 'Applied NPK 20:20:0 (100 kg)' },
-          { activityType: 'Top Dressing', date: '2026-07-20', notes: 'Applied Urea (50 kg)' },
-          { activityType: 'Organic Spraying', date: '2026-08-05', notes: 'Neem oil formulation spray for pest management' }
-        ]
+        fertilizersUsedKg,
+        pesticidesUsedLiters,
+        recentActivitiesCount: liveActivities.length,
+        activitiesLog
       },
       marketAndRevenue: {
         currentMarketPrice: modalPrice,

@@ -20,6 +20,9 @@ import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { SmartAlertsCenter } from './components/Alerts/SmartAlertsCenter';
 import { LiveAlertToast } from './components/Alerts/LiveAlertToast';
 import { alertService } from './services/alertService';
+import { weatherService } from './services/weatherService';
+import { soilService } from './services/soilService';
+import { diseaseRiskService } from './services/diseaseRiskService';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Navbar } from './components/Navigation/Navbar';
 import { Sprout, MessageSquare, Shield, LogOut, User, MapPin, CloudSun, FlaskConical, Brain, Bug, Pill, Tractor, IndianRupee, BarChart3, Bell, ArrowLeft } from 'lucide-react';
@@ -173,14 +176,53 @@ function AppContent() {
     const loadAlerts = async () => {
       try {
         const farmId = activeFarm?.farm_id || (activeFarm as any)?.id || 'farm_01';
-        const farmName = activeFarm?.farm_name || (activeFarm as any)?.name || 'Ghaziabad Rice Field';
+        const farmName = activeFarm?.farm_name || (activeFarm as any)?.name || 'Primary Farm';
+        const lat = currentLocation.latitude ?? DEFAULT_LOCATION.latitude;
+        const lon = currentLocation.longitude ?? DEFAULT_LOCATION.longitude;
+
+        const [wxRes, soilRes] = await Promise.allSettled([
+          weatherService.getLiveWeatherData(lat, lon, currentCrop, farmName),
+          soilService.getSoilAnalysis(lat, lon, farmId, currentCrop)
+        ]);
+
+        const wx = wxRes.status === 'fulfilled' ? wxRes.value : null;
+        const soil = soilRes.status === 'fulfilled' ? soilRes.value : null;
+
+        let diseaseRiskScore = 0;
+        let diseaseName = `${currentCrop} Canopy Health`;
+        try {
+          const dRes = await diseaseRiskService.predictDiseaseRisk({
+            crop: currentCrop,
+            latitude: lat,
+            longitude: lon,
+            weatherData: wx ? {
+              temperature_c: wx.current.temperature_c,
+              relative_humidity: wx.current.relative_humidity
+            } : undefined,
+            soilData: soil ? {
+              moisture: soil.soilData.moisture,
+              nitrogen: soil.soilData.nitrogen
+            } : undefined
+          });
+          diseaseRiskScore = dRes.overallRiskScore ?? 0;
+          if (dRes.individualRisks?.[0]?.disease) {
+            diseaseName = dRes.individualRisks[0].disease;
+          }
+        } catch {}
+
         const telemetry = {
           farm: { id: farmId, name: farmName, crop: currentCrop },
-          weather: { temperature_c: 34, humidity: 76, wind_speed_kmh: 18, rain_mm: 12 },
-          soil: { moisture: 24, ph: 5.4 },
-          disease: { riskScore: 82, name: 'Rice Blast & Sheath Rot' },
-          gdd: { progressPercentage: 82, currentStage: 'Grain Filling Stage' },
-          yieldData: { predictedYield: 4.5, historicalAvgYield: 5.5 }
+          weather: wx ? {
+            temperature_c: wx.current.temperature_c,
+            humidity: wx.current.relative_humidity,
+            wind_speed_kmh: wx.current.wind_speed_kmh,
+            rain_mm: wx.current.precipitation_mm
+          } : undefined,
+          soil: soil ? {
+            moisture: soil.soilData.moisture,
+            ph: soil.soilData.ph
+          } : undefined,
+          disease: { riskScore: diseaseRiskScore, name: diseaseName }
         };
         const alerts = await alertService.evaluateTelemetry(telemetry);
         setUnreadAlertCount(alerts.filter(a => a.status === 'unread').length);

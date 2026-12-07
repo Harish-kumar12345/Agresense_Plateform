@@ -21,6 +21,10 @@ const userSchema = new mongoose.Schema(
     // Officer-specific optional fields
     officerId:  { type: String, default: '' },
     department: { type: String, default: '' },
+
+    // Password reset OTP fields
+    resetOtpHash:    { type: String, default: '' },
+    resetOtpExpires: { type: Date, default: null },
   },
   { timestamps: true }
 );

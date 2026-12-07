@@ -96,12 +96,17 @@ function getDistrictSoilFallback(lat, lon, state, district) {
   // 4. Geographic Fallbacks for Coordinates
   if (lat && lon) {
     if (lat >= 27.5 && lon <= 78.5 && soilDistrictAverages["Uttar Pradesh"]) {
-      return { ...soilDistrictAverages["Uttar Pradesh"]["Ghaziabad"], source: "Soil Health Card (Western UP / NCR)" };
+      const upRec = soilDistrictAverages["Uttar Pradesh"]["GHAZIABAD"]
+        || soilDistrictAverages["Uttar Pradesh"]["Ghaziabad"]
+        || soilDistrictAverages["Uttar Pradesh"]["default"];
+      if (upRec) {
+        return { ...upRec, source: "Soil Health Card (Western UP / NCR)" };
+      }
     }
-    if (lat < 12 && soilDistrictAverages["Kerala"]) {
+    if (lat < 12 && soilDistrictAverages["Kerala"]?.["default"]) {
       return { ...soilDistrictAverages["Kerala"]["default"], source: "Soil Health Card (Kerala Laterite)" };
     }
-    if (lat >= 18 && lat < 22 && lon >= 72 && lon <= 76 && soilDistrictAverages["Maharashtra"]) {
+    if (lat >= 18 && lat < 22 && lon >= 72 && lon <= 76 && soilDistrictAverages["Maharashtra"]?.["default"]) {
       return { ...soilDistrictAverages["Maharashtra"]["default"], source: "Soil Health Card (Maharashtra Vertisol)" };
     }
   }

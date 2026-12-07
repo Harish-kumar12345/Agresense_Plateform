@@ -109,8 +109,18 @@ router.get('/', optionalAuth, async (req, res) => {
     if (mongoose.connection.readyState === 1) {
       const filter = {};
       if (farm_id) filter.farm_id = farm_id;
-      if (crop) filter.crop = new RegExp('^' + crop + '$', 'i');
+      if (crop) {
+        const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.crop = new RegExp('^' + escCrop + '$', 'i');
+      }
       if (activity_type) filter.activity_type = activity_type;
+      if (req.user?.sub && req.user?.role !== 'officer') {
+        filter.$or = [
+          { userId: req.user.sub },
+          { userId: 'default_farmer' },
+          { userId: { $exists: false } }
+        ];
+      }
 
       const activities = await FarmActivity.find(filter).sort({ date: -1 }).lean();
       return res.json({ success: true, count: activities.length, data: activities });
@@ -135,7 +145,7 @@ router.get('/', optionalAuth, async (req, res) => {
 });
 
 // POST /api/farm-activities - Add a new activity
-router.post('/', optionalAuth, async (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   try {
     const {
       farm_id = 'default_farm',
@@ -170,6 +180,7 @@ router.post('/', optionalAuth, async (req, res) => {
     const newRecord = {
       activity_id: activityId,
       farm_id: String(farm_id),
+      userId: String(req.user.sub),
       field_name: String(field_name).trim(),
       crop: String(crop).trim(),
       activity_type,
@@ -200,10 +211,11 @@ router.post('/', optionalAuth, async (req, res) => {
 });
 
 // PUT /api/farm-activities/:id - Update an activity
-router.put('/:id', optionalAuth, async (req, res) => {
+router.put('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const { field_name, crop, activity_type, date, quantity_details, notes } = req.body || {};
+    const isOfficer = req.user.role === 'officer';
 
     let validDate = undefined;
     if (date) {
@@ -212,13 +224,22 @@ router.put('/:id', optionalAuth, async (req, res) => {
     }
 
     if (mongoose.connection.readyState === 1) {
+      const idFilter = { $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] };
+      const query = isOfficer
+        ? idFilter
+        : {
+            $and: [
+              idFilter,
+              { $or: [{ userId: req.user.sub }, { userId: 'default_farmer' }, { userId: { $exists: false } }] }
+            ]
+          };
       const updated = await FarmActivity.findOneAndUpdate(
-        { $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] },
+        query,
         { $set: { ...(field_name && { field_name }), ...(crop && { crop }), ...(activity_type && { activity_type }), ...(validDate && { date: validDate }), ...(quantity_details !== undefined && { quantity_details }), ...(notes !== undefined && { notes }) } },
         { new: true }
       );
       if (!updated) {
-        return res.status(404).json({ success: false, error: 'Activity record not found' });
+        return res.status(404).json({ success: false, error: 'Activity record not found or access denied' });
       }
       return res.json({ success: true, message: 'Activity updated successfully', data: updated });
     }
@@ -227,6 +248,10 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const index = inMemoryActivities.findIndex(a => a.activity_id === id);
     if (index === -1) {
       return res.status(404).json({ success: false, error: 'Activity record not found' });
+    }
+    const existingAct = inMemoryActivities[index];
+    if (!isOfficer && existingAct.userId && existingAct.userId !== req.user.sub && existingAct.userId !== 'default_farmer') {
+      return res.status(403).json({ success: false, error: 'Access denied to update this activity' });
     }
     inMemoryActivities[index] = {
       ...inMemoryActivities[index],
@@ -249,16 +274,24 @@ router.put('/:id', optionalAuth, async (req, res) => {
 });
 
 // DELETE /api/farm-activities/:id - Delete an activity
-router.delete('/:id', optionalAuth, async (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
+    const isOfficer = req.user.role === 'officer';
 
     if (mongoose.connection.readyState === 1) {
-      const deleted = await FarmActivity.findOneAndDelete({
-        $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }]
-      });
+      const idFilter = { $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] };
+      const query = isOfficer
+        ? idFilter
+        : {
+            $and: [
+              idFilter,
+              { $or: [{ userId: req.user.sub }, { userId: 'default_farmer' }, { userId: { $exists: false } }] }
+            ]
+          };
+      const deleted = await FarmActivity.findOneAndDelete(query);
       if (!deleted) {
-        return res.status(404).json({ success: false, error: 'Activity record not found' });
+        return res.status(404).json({ success: false, error: 'Activity record not found or access denied' });
       }
       return res.json({ success: true, message: 'Activity deleted successfully' });
     }
@@ -267,6 +300,10 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     const index = inMemoryActivities.findIndex(a => a.activity_id === id);
     if (index === -1) {
       return res.status(404).json({ success: false, error: 'Activity record not found' });
+    }
+    const existingAct = inMemoryActivities[index];
+    if (!isOfficer && existingAct.userId && existingAct.userId !== req.user.sub && existingAct.userId !== 'default_farmer') {
+      return res.status(403).json({ success: false, error: 'Access denied to delete this activity' });
     }
     inMemoryActivities.splice(index, 1);
     return res.json({ success: true, message: 'Activity deleted successfully', fallback: true });

@@ -1,9 +1,11 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+const rawBaseUrl = (import.meta as any).env?.VITE_API_URL || (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:3001';
+export const API_ORIGIN = String(rawBaseUrl).replace(/\/+$/, '').replace(/\/api$/, '');
+export const API_URL = `${API_ORIGIN}/api`;
 
 export const apiClient: AxiosInstance = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: API_ORIGIN,
   timeout: 15000,
   headers: {
     'Content-Type': 'application/json'
