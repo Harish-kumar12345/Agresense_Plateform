@@ -240,17 +240,134 @@ const fetchSoilData = async (lat: number, lon: number): Promise<SoilData> => {
   }
 };
 
-const fetchLandData = async (lat: number, lon: number): Promise<LandData> => {
+const haversineKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const toRad = (v: number) => (v * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const fetchLandData = async (
+  lat: number,
+  lon: number,
+  weather?: WeatherData | null,
+  soil?: SoilData | null,
+  farmDetails?: FarmData
+): Promise<LandData> => {
+  let elevation = 215;
+  let slope = 0.8;
+  let aspect = 'Flat';
+
+  // 1. Sample 5-point DEM stencil from Open-Meteo Elevation API to compute live elevation, slope & aspect
+  try {
+    const delta = 0.001; // ~111 m spacing
+    const lats = [lat, lat + delta, lat - delta, lat, lat].map(v => v.toFixed(5)).join(',');
+    const lons = [lon, lon, lon, lon + delta, lon - delta].map(v => v.toFixed(5)).join(',');
+    const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`);
+    if (res.ok) {
+      const data = await res.json();
+      const elevs = data?.elevation;
+      if (Array.isArray(elevs) && elevs.length >= 5 && typeof elevs[0] === 'number') {
+        const [zC, zN, zS, zE, zW] = elevs;
+        elevation = Math.round(zC);
+        const metersPerDegLat = 111320;
+        const metersPerDegLon = Math.max(1, 111320 * Math.cos((lat * Math.PI) / 180));
+        const dzdy = (zN - zS) / (2 * delta * metersPerDegLat);
+        const dzdx = (zE - zW) / (2 * delta * metersPerDegLon);
+        const grad = Math.hypot(dzdx, dzdy);
+        slope = Math.round(Math.atan(grad) * (180 / Math.PI) * 10) / 10;
+
+        if (slope < 0.2) {
+          aspect = 'Flat';
+        } else {
+          // Downhill azimuth clockwise from North
+          const angleDeg = ((Math.atan2(-dzdx, -dzdy) * 180) / Math.PI + 360) % 360;
+          const dirs = ['North', 'North-East', 'East', 'South-East', 'South', 'South-West', 'West', 'North-West'];
+          aspect = dirs[Math.round(angleDeg / 45) % 8];
+        }
+      }
+    }
+  } catch (e) {
+    // Fallback if Open-Meteo elevation API is unreachable
+  }
+
+  // 2. Query OpenStreetMap Overpass API for nearest waterway / water body within 5 km
+  let nearestWaterSource = 1.5;
+  let irrigationAccess = Boolean(farmDetails?.irrigation_type && farmDetails.irrigation_type !== 'Rainfed');
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const overpassQuery = `[out:json][timeout:3];(way["waterway"~"river|canal|stream|drain"](around:5000,${lat},${lon});way["natural"="water"](around:5000,${lat},${lon}););out center 5;`;
+    const osmRes = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(overpassQuery)}`,
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    if (osmRes.ok) {
+      const osmData = await osmRes.json();
+      const elements = Array.isArray(osmData?.elements) ? osmData.elements : [];
+      let minDist = Infinity;
+      for (const el of elements) {
+        const cLat = el.center?.lat ?? el.lat;
+        const cLon = el.center?.lon ?? el.lon;
+        if (typeof cLat === 'number' && typeof cLon === 'number') {
+          const d = haversineKm(lat, lon, cLat, cLon);
+          if (d < minDist) minDist = d;
+        }
+      }
+      if (Number.isFinite(minDist)) {
+        nearestWaterSource = Math.round(minDist * 10) / 10;
+        if (nearestWaterSource <= 2.5) irrigationAccess = true;
+      }
+    }
+  } catch (e) {
+    // Fallback if Overpass API times out or is rate-limited
+  }
+
+  // 3. Derive erosion, flood, and drought risk from live terrain, weather, and soil telemetry
+  const precipProb = weather?.current?.precipitation_probability ?? 20;
+  const maxDailyRainProb = weather?.daily?.length
+    ? Math.max(...weather.daily.map(d => d.precip_probability_max || 0))
+    : precipProb;
+  const moisture = soil?.moisture ?? 34;
+
+  const soilErosionRisk =
+    slope >= 8 || (slope >= 4 && maxDailyRainProb >= 60)
+      ? 'High'
+      : slope >= 3 || maxDailyRainProb >= 50
+      ? 'Moderate'
+      : 'Low';
+
+  const floodRisk =
+    (slope < 1.5 && maxDailyRainProb >= 75 && moisture >= 45) || (nearestWaterSource <= 0.5 && maxDailyRainProb >= 70)
+      ? 'High'
+      : maxDailyRainProb >= 55 && (slope < 2 || moisture >= 42)
+      ? 'Moderate'
+      : 'Low';
+
+  const droughtRisk =
+    moisture < 20 && maxDailyRainProb < 20
+      ? 'High'
+      : moisture < 28 && maxDailyRainProb < 35
+      ? 'Moderate'
+      : 'Low';
+
   return {
-    elevation: 215,
-    slope: 1.2,
-    aspect: 'East',
-    landUse: 'Agricultural Cropland',
-    irrigationAccess: true,
-    nearestWaterSource: 0.8,
-    soilErosionRisk: 'Low',
-    floodRisk: 'Low',
-    droughtRisk: 'Low'
+    elevation,
+    slope,
+    aspect,
+    landUse: farmDetails?.crop ? `Agricultural Cropland (${farmDetails.crop})` : 'Agricultural Cropland',
+    irrigationAccess,
+    nearestWaterSource,
+    soilErosionRisk,
+    floodRisk,
+    droughtRisk
   };
 };
 
@@ -270,12 +387,12 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
       setError(null);
       
       try {
-        const [weather, soil, land] = await Promise.all([
+        const [weather, soil] = await Promise.all([
           fetchWeatherData(location.latitude, location.longitude, location, crop),
-          fetchSoilData(location.latitude, location.longitude),
-          fetchLandData(location.latitude, location.longitude)
+          fetchSoilData(location.latitude, location.longitude)
         ]);
-        
+        const land = await fetchLandData(location.latitude, location.longitude, weather, soil, farmDetails);
+
         setWeatherData(weather);
         setSoilData(soil);
         setLandData(land);

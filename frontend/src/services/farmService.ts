@@ -43,7 +43,7 @@ export const farmService = {
   // Fetch all saved farms
   async getFarms(farmerId: string = 'default_farmer'): Promise<FarmData[]> {
     try {
-      const response = await axios.get(`${API_BASE_URL}/farms`, {
+      const response = await axios.get(`${API_URL}/farms`, {
         params: { farmer_id: farmerId },
         headers: getAuthHeaders(),
         timeout: 5000
@@ -79,13 +79,16 @@ export const farmService = {
     };
 
     try {
-      const response = await axios.post(`${API_BASE_URL}/farms`, newFarm, {
+      const response = await axios.post(`${API_URL}/farms`, newFarm, {
         headers: getAuthHeaders(),
         timeout: 5000
       });
       if (response.data && response.data.success && response.data.data) {
-        // Update local cache
-        const farms = await this.getFarms(farm.farmer_id);
+        const cached = localStorage.getItem(STORAGE_KEY);
+        let farms: FarmData[] = [];
+        if (cached) {
+          try { farms = JSON.parse(cached); } catch (e) {}
+        }
         const updatedFarms = [response.data.data, ...farms.filter(f => f.farm_id !== response.data.data.farm_id)];
         localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedFarms));
         return response.data.data;
@@ -110,7 +113,7 @@ export const farmService = {
   // Delete a farm
   async deleteFarm(farmId: string): Promise<boolean> {
     try {
-      await axios.delete(`${API_BASE_URL}/farms/${farmId}`, {
+      await axios.delete(`${API_URL}/farms/${farmId}`, {
         headers: getAuthHeaders(),
         timeout: 5000
       });

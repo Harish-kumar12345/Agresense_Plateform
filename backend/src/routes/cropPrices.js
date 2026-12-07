@@ -453,15 +453,13 @@ router.get('/markets/:marketName', async (req, res) => {
     const { marketName } = req.params;
     const { state = 'kerala' } = req.query;
 
-    let allPrices = [];
-    
-    if (state.toLowerCase() === 'kerala') {
-      allPrices = await fetchKeralaMarketPrices();
-    }
+    let allPrices = (await fetchLiveAgmarknetPrices(state, null, null, null))
+      || (await fetchExternalMarketData(state, null))
+      || [];
 
-    const marketPrices = allPrices.filter(price => 
-      price.market.toLowerCase().includes(marketName.toLowerCase()) ||
-      price.marketLocal.toLowerCase().includes(marketName.toLowerCase())
+    const marketPrices = allPrices.filter(price =>
+      (price.market || '').toLowerCase().includes(marketName.toLowerCase()) ||
+      (price.marketLocal || '').toLowerCase().includes(marketName.toLowerCase())
     );
 
     res.json({

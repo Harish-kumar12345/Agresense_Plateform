@@ -11,6 +11,11 @@ const farmActivitySchema = new mongoose.Schema({
     type: String,
     default: 'default_farm'
   },
+  userId: {
+    type: String,
+    index: true,
+    default: 'default_farmer'
+  },
   field_name: {
     type: String,
     default: 'Green Valley Rice Farm'

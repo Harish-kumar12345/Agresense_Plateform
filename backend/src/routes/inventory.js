@@ -230,7 +230,13 @@ router.post('/inventory', requireAuth, async (req, res) => {
 router.put('/inventory/:id', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    const updateData = req.body || {};
+    const allowedFields = ['name', 'category', 'quantity', 'unit', 'min_threshold', 'expiry_date', 'batch_number', 'supplier', 'notes', 'cost_per_unit'];
+    const updateData = {};
+    for (const key of allowedFields) {
+      if (req.body && req.body[key] !== undefined) {
+        updateData[key] = req.body[key];
+      }
+    }
     const userId = req.user?.sub;
     const isOfficer = req.user?.role === 'officer';
 
@@ -496,10 +502,10 @@ router.get('/inventory/logs', requireAuth, async (req, res) => {
 });
 
 /**
- * GET /api/inventory/cibrc-guide
+ * GET /api/inventory/cibrc-guide (and /api/cibrc-guide)
  * Query CIBRC-approved agrochemicals, registered label claims, doses & PHI
  */
-router.get('/cibrc-guide', (req, res) => {
+router.get(['/inventory/cibrc-guide', '/cibrc-guide'], (req, res) => {
   try {
     const { crop, pest, category, search } = req.query;
     let results = cibrcAgrochemicals;

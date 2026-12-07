@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { API_ORIGIN } from './apiClient';
 
 export type InventoryItem = {
   _id: string;
@@ -29,7 +30,7 @@ export type ApplicationLog = {
   notes?: string;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const API_BASE = API_ORIGIN;
 
 // Helper: get auth headers if a token exists
 function getAuthHeaders(): Record<string, string> {

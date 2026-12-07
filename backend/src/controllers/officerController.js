@@ -160,27 +160,16 @@ async function validateOfficer(req, res) {
 
     let user = null;
     if (mongoose.connection.readyState === 1) {
-      user = await User.findOne({ email, role: 'officer' });
+      user = await User.findOne({ email: String(email).trim().toLowerCase(), role: 'officer' });
       if (!user) {
-        // Also check if matches standard officer credentials
-        if ((email === 'officer@example.com' || email === 'officer@agrisense.gov.in') && password === 'password123') {
-          user = { _id: 'off_fallback_01', name: 'Dr. Sunita Sharma (Agronomist)', email, role: 'officer' };
-        } else {
-          return res.status(401).json({ error: 'invalid credentials' });
-        }
-      } else {
-        const ok = await bcrypt.compare(password, user.passwordHash);
-        if (!ok) {
-          return res.status(401).json({ error: 'invalid credentials' });
-        }
-      }
-    } else {
-      // Offline fallback
-      if ((email === 'officer@example.com' || email === 'officer@agrisense.gov.in') && password === 'password123') {
-        user = { _id: 'off_fallback_01', name: 'Dr. Sunita Sharma (Agronomist)', email, role: 'officer' };
-      } else {
         return res.status(401).json({ error: 'invalid credentials' });
       }
+      const ok = await bcrypt.compare(String(password), user.passwordHash);
+      if (!ok) {
+        return res.status(401).json({ error: 'invalid credentials' });
+      }
+    } else {
+      return res.status(503).json({ error: 'Database unavailable for officer authentication' });
     }
 
     if (user.isVerified === false) {
@@ -372,7 +361,19 @@ async function broadcastDistrictAlert(req, res) {
       status_note: `Broadcasted to active farmers across ${broadcastRecord.district}`,
       attempted_at: new Date().toISOString()
     };
-    inMemoryAlertPreferences.delivery_history.unshift(historyItem);
+    if (mongoose.connection.readyState === 1) {
+      try {
+        await OfficerAlertPreferences.findOneAndUpdate(
+          { officer_id: String(officerId) },
+          { $push: { delivery_history: { $each: [historyItem], $position: 0, $slice: 100 } } },
+          { upsert: true }
+        );
+      } catch (prefErr) {
+        console.warn('Failed to persist broadcast delivery history:', prefErr.message);
+      }
+    } else {
+      inMemoryAlertPreferences.delivery_history.unshift(historyItem);
+    }
 
     res.status(201).json({ success: true, broadcast: broadcastRecord });
   } catch (err) {
@@ -708,9 +709,10 @@ async function listAuditLogs(req, res) {
       const filter = {};
       if (action_type && action_type !== 'ALL') filter.action_type = action_type;
       if (officer && officer !== 'ALL') {
+        const escapedOfficer = String(officer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         filter.$or = [
           { officer_id: officer },
-          { officer_name: new RegExp(officer, 'i') }
+          { officer_name: new RegExp(escapedOfficer, 'i') }
         ];
       }
       if (start_date || end_date) {

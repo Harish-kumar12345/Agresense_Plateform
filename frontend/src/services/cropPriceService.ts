@@ -422,16 +422,16 @@ export const cropPriceService = {
   },
 
   // Revenue Calculator using AI predicted production tons & modal price per quintal
-  calculateRevenue(crop: string, productionTons: number = 12.0, modalPricePerQuintal: number = 3000): RevenueEstimate {
+  calculateRevenue(crop: string, productionTons: number = 12.0, modalPricePerQuintal: number = 3000, priceTrendPct: number = 0): RevenueEstimate {
     // 1 Ton = 10 Quintals = 1000 kg
     const quintals = productionTons * 10;
     const totalRevenueRs = Math.round(quintals * modalPricePerQuintal);
     const totalRevenueLakhs = Number((totalRevenueRs / 100000).toFixed(2));
     const pricePerTon = modalPricePerQuintal * 10;
     const pricePerKg = Number((modalPricePerQuintal / 100).toFixed(2));
-    const priceTrendPct = 2.25; // +2.25% vs 30-day average
+    const trendSign = priceTrendPct >= 0 ? '+' : '';
 
-    const insightSummary = `Expected Total Revenue: ₹${totalRevenueRs.toLocaleString('en-IN')} (${totalRevenueLakhs} Lakhs). Market price is +${priceTrendPct}% higher than the 30-day average rate.`;
+    const insightSummary = `Expected Total Revenue: ₹${totalRevenueRs.toLocaleString('en-IN')} (${totalRevenueLakhs} Lakhs). Market price trend: ${trendSign}${priceTrendPct.toFixed(2)}% vs 30-day average.`;
 
     return {
       predictedProductionTons: productionTons,
