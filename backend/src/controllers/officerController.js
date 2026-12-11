@@ -394,11 +394,13 @@ async function getOfficerFarmsOverview(req, res) {
     const isDbConnected = mongoose.connection.readyState === 1;
     let dbFarms = [];
     let dbQuerySucceeded = false;
+    let registeredFarmerCount = 0;
     try {
       if (isDbConnected) {
         const { Farm } = require('../models/Farm');
         const rawFarms = await Farm.find().lean();
         const allUsers = await User.find({ role: 'farmer' }).lean();
+        registeredFarmerCount = allUsers.length;
         const userMap = {};
         allUsers.forEach(u => { userMap[u._id.toString()] = u; });
 
@@ -615,7 +617,8 @@ async function getOfficerFarmsOverview(req, res) {
       ];
     }
 
-    const totalFarmers = new Set(allFarms.map(f => f.farmer_id || f.farmer_name)).size;
+    const farmOwnerCount = new Set(allFarms.map(f => f.farmer_id || f.farmer_name)).size;
+    const totalFarmers = dbQuerySucceeded ? Math.max(registeredFarmerCount, farmOwnerCount) : farmOwnerCount;
     const totalFarms = allFarms.length;
     const totalAreaHectares = Math.round(allFarms.reduce((sum, f) => sum + (Number(f.area_hectares) || 0), 0) * 10) / 10;
 
