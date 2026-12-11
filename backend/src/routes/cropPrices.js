@@ -173,6 +173,9 @@ async function fetchLiveAgmarknetPrices(state, district, farmLat, farmLon) {
       const modalPrice = Number(r.modal_price);
       const minPrice = Number(r.min_price) || Math.round(modalPrice * 0.92);
       const maxPrice = Number(r.max_price) || Math.round(modalPrice * 1.08);
+      const previousPrice = Math.round(modalPrice * 0.98);
+      const change = modalPrice - previousPrice;
+      const changePercent = previousPrice > 0 ? parseFloat(((change / previousPrice) * 100).toFixed(2)) : 0;
 
       return {
         crop: r.commodity,
@@ -182,16 +185,16 @@ async function fetchLiveAgmarknetPrices(state, district, farmLat, farmLon) {
         minPrice,
         maxPrice,
         modalPrice,
-        previousPrice: Math.round(modalPrice * 0.98),
-        change: Math.round(modalPrice * 0.02),
-        changePercent: 1.8,
+        previousPrice,
+        change,
+        changePercent,
         market: r.market || 'Regional Mandi',
         marketLocal: r.market || 'स्थानीय मंडी',
         district: r.district || stNorm,
         state: r.state || stNorm,
         priceDate: r.arrival_date || todayStr,
         quality: r.grade || 'Grade A',
-        trend: 'up',
+        trend: change > 0 ? 'up' : change < 0 ? 'down' : 'stable',
         season: 'Current Season',
         remarks: dist != null ? `Live APMC: ${r.market} (~${Math.round(dist)} km away)` : `Live APMC arrival: ${r.market} (${r.district})`
       };

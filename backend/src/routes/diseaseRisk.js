@@ -21,11 +21,11 @@ function calculateEpidemiologicalRisk(pathogen, temp, humidity, soilMoisture, N)
   const rhCritical = pathogen.optHumid;
   const rhSuitability = 1 / (1 + Math.exp(-0.16 * (humidity - (rhCritical - 5))));
 
-  // 3. Agronomic vulnerability modifiers (Excess Nitrogen succulent vegetative tissue & Soil Moisture)
+  // 3. Agronomic vulnerability modifiers (ICAR kg/ha Excess Nitrogen succulent tissue & Soil Moisture)
   let agronomicMultiplier = 1.0;
-  if (pathogen.highNPenalty && N > 80) {
-    // Excess succulent growth increases susceptibility to sucking pests & blast
-    agronomicMultiplier += Math.min(0.25, (N - 80) * 0.0035);
+  if (pathogen.highNPenalty && N > 560) {
+    // Excess Nitrogen (>560 kg/ha per ICAR) increases susceptibility to sucking pests & blast
+    agronomicMultiplier += Math.min(0.25, (N - 560) * 0.0015);
   }
   if (pathogen.moistPenalty && soilMoisture > 40) {
     // Saturated rhizosphere accelerates root rot, wilt, and damping-off
@@ -72,7 +72,7 @@ router.post('/predict-disease-risk', optionalAuth, (req, res) => {
     const rain = Number(weatherData.precipitation_mm) || 2;
     const soilMoisture = Number(soilData.moisture) || 35;
     const ph = Number(soilData.ph) || 6.5;
-    const N = Number(soilData.nitrogen) || 70;
+    const N = Number(soilData.nitrogen) || 190;
 
     // Evaluate individual pathogen risks using ICAR-NCIPM epidemiological suitability models
     const individualRisks = pathogens.map(p => 
@@ -109,8 +109,8 @@ router.post('/predict-disease-risk', optionalAuth, (req, res) => {
       },
       {
         factor: 'Soil Aeration & Nitrogen Level',
-        impact: N > 85 ? 'Elevated Vegetative Vulnerability' : 'Optimal Soil Health',
-        description: `Soil Nitrogen is ${N} kg/ha. ${N > 85 ? 'Excess succulent foliar growth increases pest and pathogen attraction.' : 'Balanced soil nutrition helps maintain plant cellular defense.'}`
+        impact: N > 560 ? 'Elevated Vegetative Vulnerability' : N < 280 ? 'Low Soil Nitrogen' : 'Optimal Soil Health',
+        description: `Soil Nitrogen is ${N} kg/ha. ${N > 560 ? 'Excess succulent foliar growth (>560 kg/ha) increases pest and pathogen attraction.' : N < 280 ? 'Low soil nitrogen (<280 kg/ha); apply balanced split-dose fertilization to maintain crop vigor.' : 'Balanced soil nutrition (280–560 kg/ha) helps maintain plant cellular defense.'}`
       }
     ];
 

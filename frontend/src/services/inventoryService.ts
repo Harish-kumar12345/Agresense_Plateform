@@ -159,22 +159,25 @@ export const inventoryService = {
   },
 
   async getInventory(category?: 'Fertilizer' | 'Pesticide', status?: string, search?: string): Promise<InventoryItem[]> {
-    try {
-      const params: Record<string, string> = {};
-      if (category) params.category = category;
-      if (status) params.status = status;
-      if (search) params.search = search;
+    const token = localStorage.getItem('agrisense_token');
+    if (token) {
+      try {
+        const params: Record<string, string> = {};
+        if (category) params.category = category;
+        if (status) params.status = status;
+        if (search) params.search = search;
 
-      const res = await axios.get(`${API_BASE}/api/inventory`, {
-        params,
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return res.data.items;
+        const res = await axios.get(`${API_BASE}/api/inventory`, {
+          params,
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return res.data.items;
+        }
+      } catch (e) {
+        console.warn('Backend inventory fetch fallback to localStorage:', e);
       }
-    } catch (e) {
-      console.warn('Backend inventory fetch fallback to localStorage:', e);
     }
 
     let items = this.getLocalItems();
@@ -188,17 +191,20 @@ export const inventoryService = {
   async addItem(item: Omit<InventoryItem, '_id' | 'status'>): Promise<InventoryItem> {
     const qty = Number(item.quantity) || 0;
     const status = calcStatus(qty, item.expiry_date);
+    const token = localStorage.getItem('agrisense_token');
 
-    try {
-      const res = await axios.post(`${API_BASE}/api/inventory`, item, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return res.data.item;
+    if (token) {
+      try {
+        const res = await axios.post(`${API_BASE}/api/inventory`, item, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return res.data.item;
+        }
+      } catch (e) {
+        console.warn('Backend inventory add fallback:', e);
       }
-    } catch (e) {
-      console.warn('Backend inventory add fallback:', e);
     }
 
     const newItem: InventoryItem = {
@@ -216,16 +222,19 @@ export const inventoryService = {
   },
 
   async updateItem(id: string, updateData: Partial<InventoryItem>): Promise<InventoryItem> {
-    try {
-      const res = await axios.put(`${API_BASE}/api/inventory/${id}`, updateData, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return res.data.item;
+    const token = localStorage.getItem('agrisense_token');
+    if (token) {
+      try {
+        const res = await axios.put(`${API_BASE}/api/inventory/${id}`, updateData, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return res.data.item;
+        }
+      } catch (e) {
+        console.warn('Backend inventory update fallback:', e);
       }
-    } catch (e) {
-      console.warn('Backend inventory update fallback:', e);
     }
 
     const current = this.getLocalItems();
@@ -247,16 +256,19 @@ export const inventoryService = {
   },
 
   async deleteItem(id: string): Promise<boolean> {
-    try {
-      const res = await axios.delete(`${API_BASE}/api/inventory/${id}`, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return true;
+    const token = localStorage.getItem('agrisense_token');
+    if (token) {
+      try {
+        const res = await axios.delete(`${API_BASE}/api/inventory/${id}`, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return true;
+        }
+      } catch (e) {
+        console.warn('Backend inventory delete fallback:', e);
       }
-    } catch (e) {
-      console.warn('Backend inventory delete fallback:', e);
     }
 
     const current = this.getLocalItems();
@@ -274,16 +286,19 @@ export const inventoryService = {
     target_nutrient_or_pest?: string;
     notes?: string;
   }): Promise<{ updatedItem: InventoryItem; log: ApplicationLog }> {
-    try {
-      const res = await axios.post(`${API_BASE}/api/inventory/apply`, payload, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return { updatedItem: res.data.updatedItem, log: res.data.log };
+    const token = localStorage.getItem('agrisense_token');
+    if (token) {
+      try {
+        const res = await axios.post(`${API_BASE}/api/inventory/apply`, payload, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return { updatedItem: res.data.updatedItem, log: res.data.log };
+        }
+      } catch (e) {
+        console.warn('Backend record application fallback:', e);
       }
-    } catch (e) {
-      console.warn('Backend record application fallback:', e);
     }
 
     const items = this.getLocalItems();
@@ -331,16 +346,19 @@ export const inventoryService = {
   },
 
   async getApplicationLogs(): Promise<ApplicationLog[]> {
-    try {
-      const res = await axios.get(`${API_BASE}/api/inventory/logs`, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (res.data && res.data.success) {
-        return res.data.logs;
+    const token = localStorage.getItem('agrisense_token');
+    if (token) {
+      try {
+        const res = await axios.get(`${API_BASE}/api/inventory/logs`, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (res.data && res.data.success) {
+          return res.data.logs;
+        }
+      } catch (e) {
+        console.warn('Backend logs fetch fallback to localStorage:', e);
       }
-    } catch (e) {
-      console.warn('Backend logs fetch fallback to localStorage:', e);
     }
 
     return this.getLocalLogs();

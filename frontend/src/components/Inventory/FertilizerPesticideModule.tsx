@@ -677,7 +677,7 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
                   logs.map(log => (
                     <tr key={log._id} className="hover:bg-white/5 transition-colors">
                       <td className="py-3.5 px-4 font-medium text-slate-400">
-                        {new Date(log.applied_date).toLocaleDateString()}
+                        {new Date(log.date || (log as any).applied_date || (log as any).createdAt || Date.now()).toLocaleDateString()}
                       </td>
                       <td className="py-3.5 px-4 font-bold text-white">
                         {log.product_name}

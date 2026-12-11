@@ -81,7 +81,9 @@ function AppContent() {
   });
   const [previousView, setPreviousView] = useState<string>('dashboard');
 
+  const hasManuallyNavigatedRef = React.useRef(false);
   const navigateTo = (newView: string) => {
+    hasManuallyNavigatedRef.current = true;
     setView(prev => {
       if (prev !== newView && prev !== 'chat') {
         setPreviousView(prev);
@@ -142,7 +144,7 @@ function AppContent() {
         if (!activeFarm) {
           setActiveFarm(DEMO_FARM);
         }
-        if (view === 'home' || view === 'officer') {
+        if (!hasManuallyNavigatedRef.current && (view === 'home' || view === 'officer' || view === 'field-chooser')) {
           setView('dashboard');
         }
       } else {
@@ -238,6 +240,12 @@ function AppContent() {
 
   const handleLogout = async () => {
     try {
+      setToken(null);
+      setActiveFarm(null);
+      try {
+        localStorage.removeItem('agrisense_active_farm');
+        localStorage.removeItem('agrisense_saved_farms');
+      } catch {}
       await logout();
     } catch (error) {
       console.error('Logout error:', error);
@@ -400,7 +408,7 @@ function AppContent() {
             <div className="px-2 sm:px-4 py-6">
               <div className="max-w-7xl mx-auto">
                 {token ? (
-                  <OfficerDashboard token={token} onLogout={() => setToken(null)} />
+                  <OfficerDashboard token={token} onLogout={handleLogout} />
                 ) : (
                   <div className="max-w-md mx-auto py-6">
                     <OfficerLogin onToken={(t) => setToken(t)} />

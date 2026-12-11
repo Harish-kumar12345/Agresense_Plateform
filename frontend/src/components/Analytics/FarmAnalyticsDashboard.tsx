@@ -396,7 +396,7 @@ export const FarmAnalyticsDashboard: React.FC<FarmAnalyticsDashboardProps> = ({
                           <p className="font-bold text-white">{label}</p>
                           {payload.map((p, idx) => (
                             <p key={idx} style={{ color: p.color }} className="font-semibold">
-                              {p.name}: {p.value}%
+                              {p.name}: {p.value} kg/ha
                             </p>
                           ))}
                         </div>
@@ -406,8 +406,8 @@ export const FarmAnalyticsDashboard: React.FC<FarmAnalyticsDashboardProps> = ({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-                <Bar dataKey="current" name="Current Level (%)" fill="#a855f7" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="optimal" name="Target Optimal (%)" fill="#475569" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="current" name="Current Level (kg/ha)" fill="#a855f7" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="optimal" name="ICAR Target (kg/ha)" fill="#475569" radius={[6, 6, 0, 0]} maxBarSize={36} />
               </BarChart>
             </ResponsiveContainer>
           </div>

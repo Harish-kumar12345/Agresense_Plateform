@@ -350,9 +350,15 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
 
               <div className="pt-2 border-t border-emerald-950/40 flex items-center justify-between text-xs">
                 <span className="text-[#D1DED6]">Yield Margin:</span>
-                <span className="text-emerald-400 font-semibold font-mono">
-                  +{(prediction.predictedYieldPerHectare - prediction.regionalAvg).toFixed(2)} t/ha above district
-                </span>
+                {(() => {
+                  const margin = prediction.predictedYieldPerHectare - prediction.regionalAvg;
+                  const sign = margin >= 0 ? '+' : '';
+                  return (
+                    <span className={`${margin >= 0 ? 'text-emerald-400' : 'text-amber-400'} font-semibold font-mono`}>
+                      {sign}{margin.toFixed(2)} t/ha {margin >= 0 ? 'above' : 'below'} district
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>

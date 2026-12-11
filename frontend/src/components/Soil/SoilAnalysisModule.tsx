@@ -89,12 +89,12 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
       setAnalysis(data);
 
       if (data && data.soilData) {
-        setInputN(data.soilData.nitrogen || 190);
-        setInputP(data.soilData.phosphorus || 25);
-        setInputK(data.soilData.potassium || 215);
-        setInputPh(data.soilData.ph || 6.5);
-        setInputMoisture(data.soilData.moisture || 35);
-        setInputOrganic(data.soilData.organic_matter || 1.8);
+        setInputN(Math.round(data.soilData.nitrogen || 190));
+        setInputP(Math.round(data.soilData.phosphorus || 25));
+        setInputK(Math.round(data.soilData.potassium || 215));
+        setInputPh(Number((data.soilData.ph || 6.5).toFixed(1)));
+        setInputMoisture(Math.round(data.soilData.moisture || 35));
+        setInputOrganic(Number((data.soilData.organic_matter || 1.8).toFixed(2)));
         setInputSoilType(data.soilData.type || 'Clay Loam');
       }
     } catch (err: any) {

@@ -289,10 +289,16 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
       const yResult = await yieldService.predictYield(featurePayload);
       setYieldResult(yResult);
 
+      const effectiveModalPrice = (mandiRes.mandis && mandiRes.mandis.length > 0)
+        ? mandiRes.mandis[0].modalPrice
+        : (matched ? matched.modalPrice : 3000);
+      const effectiveTrendPct = matched?.changePercent ?? 0;
+
       const revenue = cropPriceService.calculateRevenue(
         activeCrop,
         yResult.totalProductionTons,
-        matched ? matched.modalPrice : 3000
+        effectiveModalPrice,
+        effectiveTrendPct
       );
       setRevenueEstimate(revenue);
 
@@ -524,7 +530,7 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
             </span>
             <span className="text-xs font-semibold text-slate-400">/ Quintal</span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/30 text-xs font-bold">
-              <TrendingUp className="w-3.5 h-3.5" /> +1.8% vs Yesterday
+              <TrendingUp className="w-3.5 h-3.5" /> {currentCropRecord?.changePercent != null ? `${currentCropRecord.changePercent >= 0 ? '+' : ''}${currentCropRecord.changePercent}%` : 'Live'} vs Yesterday
             </span>
           </div>
 
@@ -672,8 +678,10 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                       ₹{item.minPrice} – ₹{item.maxPrice}
                     </td>
                     <td className="py-3.5 px-4 text-center">
-                      <Badge variant={item.trend === 'up' ? 'emerald' : 'slate'} size="sm">
-                        {item.trend === 'up' ? '↑ +1.8%' : '→ Stable'}
+                      <Badge variant={item.trend === 'up' ? 'emerald' : item.trend === 'down' ? 'rose' : 'slate'} size="sm">
+                        {item.changePercent != null
+                          ? `${item.changePercent > 0 ? '↑ +' : item.changePercent < 0 ? '↓ ' : '→ '}${item.changePercent}%`
+                          : item.trend === 'up' ? '↑ Up' : '→ Stable'}
                       </Badge>
                     </td>
                     <td className="py-3.5 px-4 text-right">
@@ -684,6 +692,10 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                           setActiveCrop(item.crop);
                           setCurrentCropRecord(item);
                           setCustomPriceScenario(item.modalPrice);
+                          const tons = yieldResult?.totalProductionTons ?? defaultTons;
+                          setRevenueEstimate(
+                            cropPriceService.calculateRevenue(item.crop, tons, item.modalPrice, item.changePercent ?? 0)
+                          );
                         }}
                         className="border-white/10 text-slate-200 hover:bg-white/5"
                       >
@@ -947,11 +959,22 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                             variant="primary"
                             onClick={() => {
                               if (currentCropRecord) {
-                                setCurrentCropRecord({
+                                const updatedRecord = {
                                   ...currentCropRecord,
                                   market: mandi.mandiName,
                                   modalPrice: mandi.modalPrice
-                                });
+                                };
+                                setCurrentCropRecord(updatedRecord);
+                                setCustomPriceScenario(mandi.modalPrice);
+                                const tons = yieldResult?.totalProductionTons ?? defaultTons;
+                                setRevenueEstimate(
+                                  cropPriceService.calculateRevenue(
+                                    updatedRecord.crop,
+                                    tons,
+                                    mandi.modalPrice,
+                                    updatedRecord.changePercent ?? 0
+                                  )
+                                );
                                 setActiveSegment('prices');
                               }
                             }}

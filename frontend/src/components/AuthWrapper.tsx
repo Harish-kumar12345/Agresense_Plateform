@@ -9,6 +9,17 @@ export function AuthWrapper({ children }: { children: any }) {
   const [showSignup, setShowSignup] = useState(false);
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
   const { user, isGuest, loading, login, signup, continueAsGuest } = useAuth();
+  const wasAuthedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (user || isGuest) {
+      wasAuthedRef.current = true;
+    } else if (wasAuthedRef.current) {
+      wasAuthedRef.current = false;
+      setSelectedRole(null);
+      setShowSignup(false);
+    }
+  }, [user, isGuest]);
 
   if (loading) {
     return (

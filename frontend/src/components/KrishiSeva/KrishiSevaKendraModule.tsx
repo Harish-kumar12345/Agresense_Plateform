@@ -92,7 +92,9 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
   const safeLon = isNaN(Number(rawLon)) || Number(rawLon) === 0 ? 76.3125 : Number(rawLon);
 
   const farmName = farm?.farm_name || 'My Farm Plot';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'AgriSense Region');
+  const rawCity = location?.city || '';
+  const locationLabel = farm?.location_name
+    || (rawCity ? (rawCity.toLowerCase().includes('india') ? rawCity : `${rawCity}, India`) : 'AgriSense Region');
 
   // Filter & Search State
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
