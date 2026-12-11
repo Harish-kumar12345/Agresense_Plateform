@@ -112,26 +112,45 @@ function AppContent() {
   const { user, logout, isGuest } = useAuth();
   const { t } = useLanguage();
 
-  // Load user farms if activeFarm is not set
+  // Sync activeFarm strictly to the currently authenticated user's farms
   React.useEffect(() => {
-    if (isGuest) {
-      if (!activeFarm) {
-        setActiveFarm(DEMO_FARM);
-      }
+    if (!user) {
+      setActiveFarm(null);
+      setDashboardData(null);
       return;
     }
-    farmService.getFarms(user?.id || 'default_farmer').then(farms => {
+    if (isGuest) {
+      setActiveFarm(prev => prev || DEMO_FARM);
+      return;
+    }
+    if (user.role === 'officer') {
+      return;
+    }
+
+    let cancelled = false;
+    farmService.getFarms(user.id).then(farms => {
+      if (cancelled) return;
       if (Array.isArray(farms) && farms.length > 0) {
         setActiveFarm(prev => {
-          if (prev) return prev;
+          const stillOwned = prev && farms.some(f => f.farm_id === prev.farm_id);
+          const nextFarm = stillOwned ? prev : farms[0];
           try {
-            localStorage.setItem('agrisense_active_farm', JSON.stringify(farms[0]));
+            localStorage.setItem('agrisense_active_farm', JSON.stringify(nextFarm));
           } catch {}
-          return farms[0];
+          return nextFarm;
         });
+      } else {
+        setActiveFarm(null);
+        setDashboardData(null);
+        try {
+          localStorage.removeItem('agrisense_active_farm');
+        } catch {}
+        setView(prev => (prev === 'gis' ? prev : 'field-chooser'));
       }
     }).catch(err => console.warn('Could not auto-load farms in App:', err));
-  }, [user, isGuest]);
+
+    return () => { cancelled = true; };
+  }, [user?.id, user?.role, isGuest]);
 
   // Role-based direct routing on authentication
   React.useEffect(() => {
@@ -242,6 +261,7 @@ function AppContent() {
     try {
       setToken(null);
       setActiveFarm(null);
+      setDashboardData(null);
       try {
         localStorage.removeItem('agrisense_active_farm');
         localStorage.removeItem('agrisense_saved_farms');

@@ -28,6 +28,7 @@ import {
 import { useLanguage } from '../contexts/LanguageContext';
 import { weatherService } from '../services/weatherService';
 import { soilService } from '../services/soilService';
+import { API_PREFIX, getAuthHeaders } from '../services/apiClient';
 import { AnimatedCounter } from './Common/AnimatedCounter';
 
 
@@ -424,59 +425,27 @@ Please provide specific, actionable recommendations covering:
 
 Keep recommendations practical and specific to the current conditions and crop type.`;
 
-    console.log('Calling Gemini API for agricultural advice...');
-    
-    // Make actual Gemini API call
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API_KEY}`, {
+    console.log('Calling backend AI advisor for agricultural advice...');
+
+    // Route through backend /api/query so Gemini API keys stay server-side
+    const response = await fetch(`${API_PREFIX}/query`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [{
-          parts: [{
-            text: prompt
-          }]
-        }],
-        generationConfig: {
-          temperature: 0.7,
-          topK: 40,
-          topP: 0.95,
-          maxOutputTokens: 1024,
-        },
-        safetySettings: [
-          {
-            category: "HARM_CATEGORY_HARASSMENT",
-            threshold: "BLOCK_MEDIUM_AND_ABOVE"
-          },
-          {
-            category: "HARM_CATEGORY_HATE_SPEECH",
-            threshold: "BLOCK_MEDIUM_AND_ABOVE"
-          },
-          {
-            category: "HARM_CATEGORY_SEXUALLY_EXPLICIT",
-            threshold: "BLOCK_MEDIUM_AND_ABOVE"
-          },
-          {
-            category: "HARM_CATEGORY_DANGEROUS_CONTENT",
-            threshold: "BLOCK_MEDIUM_AND_ABOVE"
-          }
-        ]
-      })
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ text: prompt })
     });
 
     if (!response.ok) {
-      console.error('Gemini API error:', response.status, response.statusText);
-      throw new Error(`Gemini API failed: ${response.status}`);
+      console.error('AI Advisor API error:', response.status, response.statusText);
+      throw new Error(`AI Advisor API failed: ${response.status}`);
     }
 
     const data = await response.json();
-    console.log('Gemini API response received');
+    console.log('AI Advisor response received');
 
-    if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts[0]) {
-      return data.candidates[0].content.parts[0].text;
+    if (data && typeof data.response === 'string' && data.response.trim()) {
+      return data.response;
     } else {
-      throw new Error('Invalid response format from Gemini API');
+      throw new Error('Invalid response format from AI Advisor API');
     }
     
   } catch (error) {
@@ -686,32 +655,18 @@ Current Conditions:
 
 Provide ONE priority action and ONE monitoring advice. Keep it concise and actionable.`;
 
-      console.log('Generating basic AI recommendation...');
-      
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API_KEY}`, {
+      console.log('Generating basic AI recommendation via backend...');
+
+      const response = await fetch(`${API_PREFIX}/query`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          contents: [{
-            parts: [{
-              text: quickPrompt
-            }]
-          }],
-          generationConfig: {
-            temperature: 0.5,
-            topK: 20,
-            topP: 0.8,
-            maxOutputTokens: 200,
-          }
-        })
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ text: quickPrompt })
       });
 
       if (response.ok) {
         const data = await response.json();
-        if (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts[0]) {
-          setBasicRecommendation(data.candidates[0].content.parts[0].text);
+        if (data && typeof data.response === 'string' && data.response.trim()) {
+          setBasicRecommendation(data.response);
           return;
         }
       }
