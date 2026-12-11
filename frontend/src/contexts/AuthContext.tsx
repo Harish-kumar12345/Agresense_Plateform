@@ -32,6 +32,29 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+/** Clear previous account's cached farm/session data so accounts never leak into each other */
+function clearCachedSessionData() {
+  const staticKeys = [
+    'agrisense_active_farm',
+    'agrisense_saved_farms',
+    'agrisense_farm_activities',
+    'agrisense_harvest_records',
+    'agrisense_alerts',
+    'agrisense_dismissed_alerts',
+    'agrisense_inventory_v1',
+    'agrisense_app_logs_v1',
+    'agrisense_crop_price_alerts',
+  ];
+  try {
+    staticKeys.forEach((k) => localStorage.removeItem(k));
+    Object.keys(localStorage).forEach((k) => {
+      if (k.startsWith('agrisense_soil_') || k.startsWith('agrisense_history_')) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch (e) {}
+}
+
 /** Helper: return auth headers if a token exists */
 function getAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('agrisense_token');
@@ -133,6 +156,7 @@ export function AuthProvider({ children }: { children: any }) {
       throw new Error(data.error || 'Login failed');
     }
 
+    clearCachedSessionData();
     localStorage.setItem('agrisense_token', data.token);
 
     setUser({
@@ -175,6 +199,7 @@ export function AuthProvider({ children }: { children: any }) {
       return; // Signup component shows the pending message
     }
 
+    clearCachedSessionData();
     localStorage.setItem('agrisense_token', data.token);
 
     setUser({
@@ -236,11 +261,13 @@ export function AuthProvider({ children }: { children: any }) {
       localStorage.removeItem('agrisense_user');
       localStorage.removeItem('agrisense_token');
       localStorage.removeItem('agrisense_guest_user');
+      clearCachedSessionData();
     } catch (e) {}
     setUser(null);
   };
 
   const continueAsGuest = () => {
+    clearCachedSessionData();
     const guestUser: User = {
       id: 'guest-' + Math.random().toString(36).slice(2),
       name: 'Guest User',
