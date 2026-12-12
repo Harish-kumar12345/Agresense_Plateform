@@ -213,19 +213,22 @@ async function fetchLiveAgmarknetPrices(state, district, farmLat, farmLon) {
 // Main crop prices endpoint
 router.get('/', async (req, res) => {
   try {
-    const { 
-      state = 'Uttar Pradesh', 
-      district, 
-      crop, 
-      lat,
-      lon,
-      limit = 20,
-      sortBy = 'crop',
-      order = 'asc'
-    } = req.query;
+    const strParam = (val, def = '') => (typeof val === 'string' ? val : def);
+    const state = strParam(req.query.state, 'Uttar Pradesh') || 'Uttar Pradesh';
+    const district = strParam(req.query.district, '');
+    const crop = strParam(req.query.crop, '');
+    const lat = strParam(req.query.lat, '');
+    const lon = strParam(req.query.lon, '');
+    const allowedSortFields = new Set(['crop', 'modalPrice', 'minPrice', 'maxPrice', 'changePercent', 'market', 'district', 'state']);
+    const rawSortBy = strParam(req.query.sortBy, 'crop');
+    const sortBy = allowedSortFields.has(rawSortBy) ? rawSortBy : 'crop';
+    const order = strParam(req.query.order, 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
+    const parsedLimit = Math.min(200, Math.max(1, parseInt(strParam(req.query.limit, '20'), 10) || 20));
 
-    const farmLat = lat ? parseFloat(lat) : null;
-    const farmLon = lon ? parseFloat(lon) : null;
+    const parsedLat = lat ? parseFloat(lat) : null;
+    const parsedLon = lon ? parseFloat(lon) : null;
+    const farmLat = Number.isFinite(parsedLat) ? parsedLat : null;
+    const farmLon = Number.isFinite(parsedLon) ? parsedLon : null;
 
     console.log(`Fetching crop prices for state: ${state}, district: ${district || 'all'}`);
 
@@ -246,7 +249,7 @@ router.get('/', async (req, res) => {
       const dLC = district.toLowerCase().trim();
       const ignoredDistricts = ['all', 'all districts', 'local area', 'unknown', 'unknown location', 'default', 'india'];
       if (!ignoredDistricts.includes(dLC)) {
-        const districtMatches = cropPrices.filter(price => 
+        const districtMatches = cropPrices.filter(price =>
           price.district.toLowerCase().includes(dLC) ||
           dLC.includes(price.district.toLowerCase())
         );
@@ -261,7 +264,7 @@ router.get('/', async (req, res) => {
     // Filter by crop if specified, but fall back to all crops if filter matches 0
     if (crop && crop.trim()) {
       const cLC = crop.toLowerCase().trim();
-      const cropMatches = cropPrices.filter(price => 
+      const cropMatches = cropPrices.filter(price =>
         price.crop.toLowerCase().includes(cLC) ||
         (price.cropLocal && price.cropLocal.toLowerCase().includes(cLC))
       );
@@ -270,19 +273,23 @@ router.get('/', async (req, res) => {
       }
     }
 
-    // Sort the results
+    // Sort the results safely using whitelisted field
     cropPrices.sort((a, b) => {
-      const aValue = a[sortBy] || '';
-      const bValue = b[sortBy] || '';
-      
+      const aValue = a[sortBy] ?? '';
+      const bValue = b[sortBy] ?? '';
+
       if (order === 'desc') {
-        return typeof aValue === 'string' ? bValue.localeCompare(aValue) : bValue - aValue;
+        return typeof aValue === 'string' && typeof bValue === 'string'
+          ? bValue.localeCompare(aValue)
+          : Number(bValue) - Number(aValue);
       }
-      return typeof aValue === 'string' ? aValue.localeCompare(bValue) : aValue - bValue;
+      return typeof aValue === 'string' && typeof bValue === 'string'
+        ? aValue.localeCompare(bValue)
+        : Number(aValue) - Number(bValue);
     });
 
-    // Apply limit
-    const limitedPrices = cropPrices.slice(0, parseInt(limit));
+    // Apply bounded limit
+    const limitedPrices = cropPrices.slice(0, parsedLimit);
 
     // Calculate market summary
     const marketSummary = {
@@ -290,17 +297,20 @@ router.get('/', async (req, res) => {
       upTrend: limitedPrices.filter(p => p.trend === 'up').length,
       downTrend: limitedPrices.filter(p => p.trend === 'down').length,
       stable: limitedPrices.filter(p => p.trend === 'stable').length,
-      averagePriceChange: limitedPrices.reduce((sum, p) => sum + (p.changePercent || 0), 0) / limitedPrices.length || 0,
+      averagePriceChange: limitedPrices.length > 0
+        ? Number((limitedPrices.reduce((sum, p) => sum + (p.changePercent || 0), 0) / limitedPrices.length).toFixed(2))
+        : 0,
       lastUpdated: new Date().toISOString(),
       dataSource
     };
 
+    const cleanState = state.trim();
     const response = {
       query: {
-        state: state.charAt(0).toUpperCase() + state.slice(1),
+        state: cleanState ? cleanState.charAt(0).toUpperCase() + cleanState.slice(1) : 'Uttar Pradesh',
         district: district || 'All Districts',
         crop: crop || 'All Crops',
-        limit: parseInt(limit)
+        limit: parsedLimit
       },
       marketSummary,
       prices: limitedPrices,
@@ -322,15 +332,16 @@ router.get('/', async (req, res) => {
 // Get specific crop price history from authentic Agmarknet daily time-series
 router.get('/:cropName/history', async (req, res) => {
   try {
-    const { cropName } = req.params;
-    const { days = 30 } = req.query;
-    const numDays = Math.min(90, Math.max(7, parseInt(days) || 30));
+    const rawCropName = typeof req.params.cropName === 'string' ? req.params.cropName.trim() : 'Rice';
+    const rawDays = typeof req.query.days === 'string' ? req.query.days : '30';
+    const numDays = Math.min(90, Math.max(7, parseInt(rawDays, 10) || 30));
 
     // Match commodity in authentic Agmarknet time-series
+    const cropLC = rawCropName.toLowerCase();
     const matchedKey = Object.keys(AGMARKNET_TIMESERIES).find(k =>
-      k.toLowerCase() === cropName.toLowerCase() ||
-      cropName.toLowerCase().includes(k.toLowerCase()) ||
-      k.toLowerCase().includes(cropName.toLowerCase())
+      k.toLowerCase() === cropLC ||
+      cropLC.includes(k.toLowerCase()) ||
+      k.toLowerCase().includes(cropLC)
     ) || 'Rice';
 
     const commData = AGMARKNET_TIMESERIES[matchedKey];
@@ -374,20 +385,21 @@ router.get('/:cropName/history', async (req, res) => {
 // Compare crop prices across nearby mandis with authentic Agmarknet arrival tonnage
 router.get('/compare/mandis', async (req, res) => {
   try {
-    const {
-      crop = 'Rice',
-      state = '',
-      district = '',
-      lat = '',
-      lon = ''
-    } = req.query;
+    const strParam = (val, def = '') => (typeof val === 'string' ? val.trim() : def);
+    const crop = strParam(req.query.crop, 'Rice') || 'Rice';
+    const state = strParam(req.query.state, '');
+    const district = strParam(req.query.district, '');
+    const lat = strParam(req.query.lat, '');
+    const lon = strParam(req.query.lon, '');
 
-    const cropLC = (crop || 'Rice').toLowerCase();
-    const stLC = (state || '').toLowerCase();
-    const isKerala = stLC.includes('kerala') || (district && district.toLowerCase().includes('ernakulam'));
+    const cropLC = crop.toLowerCase();
+    const stLC = state.toLowerCase();
+    const isKerala = stLC.includes('kerala') || district.toLowerCase().includes('ernakulam');
 
-    const userLat = lat ? parseFloat(lat) : (isKerala ? 9.9312 : 28.6692);
-    const userLon = lon ? parseFloat(lon) : (isKerala ? 76.2673 : 77.4538);
+    const parsedLat = lat ? parseFloat(lat) : NaN;
+    const parsedLon = lon ? parseFloat(lon) : NaN;
+    const userLat = Number.isFinite(parsedLat) ? parsedLat : (isKerala ? 9.9312 : 28.6692);
+    const userLon = Number.isFinite(parsedLon) ? parsedLon : (isKerala ? 76.2673 : 77.4538);
 
     const matchedCommodity = Object.keys(MANDI_PRICE_HISTORY).find(c =>
       cropLC.includes(c.toLowerCase()) || c.toLowerCase().includes(cropLC)
@@ -426,8 +438,10 @@ router.get('/compare/mandis', async (req, res) => {
     mandis.sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
 
     // If user specified state without coords, prioritize state matches
-    if (!lat && !lon && state) {
-      mandis.sort((a, b) => (b.state.toLowerCase() === state.toLowerCase() ? 1 : 0) - (a.state.toLowerCase() === state.toLowerCase() ? 1 : 0));
+    if (!lat && !lon && stLC) {
+      mandis.sort((a, b) =>
+        ((b.state || '').toLowerCase() === stLC ? 1 : 0) - ((a.state || '').toLowerCase() === stLC ? 1 : 0)
+      );
     }
 
     // Limit to top 5 closest
@@ -453,16 +467,17 @@ router.get('/compare/mandis', async (req, res) => {
 // Get market-wise prices
 router.get('/markets/:marketName', async (req, res) => {
   try {
-    const { marketName } = req.params;
-    const { state = 'kerala' } = req.query;
+    const marketName = typeof req.params.marketName === 'string' ? req.params.marketName.trim() : '';
+    const state = typeof req.query.state === 'string' && req.query.state.trim() ? req.query.state.trim() : 'kerala';
 
     let allPrices = (await fetchLiveAgmarknetPrices(state, null, null, null))
       || (await fetchExternalMarketData(state, null))
       || [];
 
+    const marketLC = marketName.toLowerCase();
     const marketPrices = allPrices.filter(price =>
-      (price.market || '').toLowerCase().includes(marketName.toLowerCase()) ||
-      (price.marketLocal || '').toLowerCase().includes(marketName.toLowerCase())
+      (price.market || '').toLowerCase().includes(marketLC) ||
+      (price.marketLocal || '').toLowerCase().includes(marketLC)
     );
 
     res.json({

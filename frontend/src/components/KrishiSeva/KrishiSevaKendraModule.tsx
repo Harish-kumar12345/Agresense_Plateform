@@ -109,9 +109,13 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
   const loadCenters = async () => {
     setLoading(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
     try {
       const { API_URL: API_BASE } = await import('../../services/apiClient');
-      const res = await fetch(`${API_BASE}/krishi-seva-kendra?latitude=${safeLat}&longitude=${safeLon}&category=${selectedCategory}&search=${encodeURIComponent(searchQuery)}`);
+      const res = await fetch(`${API_BASE}/krishi-seva-kendra?latitude=${safeLat}&longitude=${safeLon}&category=${selectedCategory}&search=${encodeURIComponent(searchQuery)}`, {
+        signal: controller.signal
+      });
 
       if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
       const data = await res.json();
@@ -129,6 +133,7 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
       // Fallback centers calculation
       setCenters(getFallbackCenters(safeLat, safeLon, selectedCategory, searchQuery));
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   };

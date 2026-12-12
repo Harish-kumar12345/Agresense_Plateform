@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import type { Role } from '../components/RoleContext'
-import { API_ORIGIN as API_URL } from '../services/apiClient'
+import { API_ORIGIN as API_URL, getAuthHeaders } from '../services/apiClient'
 
 interface User {
   id: string
@@ -41,6 +41,9 @@ function clearCachedSessionData() {
     'agrisense_harvest_records',
     'agrisense_alerts',
     'agrisense_dismissed_alerts',
+    'agrisense_smart_alerts_cache',
+    'agrisense_dismissed_alerts_cache',
+    'agrisense_alerts_sound_muted',
     'agrisense_inventory_v1',
     'agrisense_app_logs_v1',
     'agrisense_crop_price_alerts',
@@ -48,21 +51,15 @@ function clearCachedSessionData() {
   try {
     staticKeys.forEach((k) => localStorage.removeItem(k));
     Object.keys(localStorage).forEach((k) => {
-      if (k.startsWith('agrisense_soil_') || k.startsWith('agrisense_history_')) {
+      if (
+        k.startsWith('agrisense_soil_') ||
+        k.startsWith('agrisense_history_') ||
+        k.startsWith('agrisense_harvest_checklist_')
+      ) {
         localStorage.removeItem(k);
       }
     });
   } catch (e) {}
-}
-
-/** Helper: return auth headers if a token exists */
-function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('agrisense_token');
-  if (!token) return { 'Content-Type': 'application/json' };
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`
-  };
 }
 
 export function AuthProvider({ children }: { children: any }) {
@@ -267,6 +264,10 @@ export function AuthProvider({ children }: { children: any }) {
   };
 
   const continueAsGuest = () => {
+    try {
+      localStorage.removeItem('agrisense_token');
+      localStorage.removeItem('agrisense_guest_user');
+    } catch (e) {}
     clearCachedSessionData();
     const guestUser: User = {
       id: 'guest-' + Math.random().toString(36).slice(2),

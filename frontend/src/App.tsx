@@ -235,9 +235,9 @@ function AppContent() {
           farm: { id: farmId, name: farmName, crop: currentCrop },
           weather: wx ? {
             temperature_c: wx.current.temperature_c,
-            humidity: wx.current.relative_humidity,
+            humidity_pct: wx.current.relative_humidity,
             wind_speed_kmh: wx.current.wind_speed_kmh,
-            rain_mm: wx.current.precipitation_mm
+            rainfall_mm: wx.current.precipitation_mm
           } : undefined,
           soil: soil ? {
             moisture: soil.soilData.moisture,
@@ -259,13 +259,13 @@ function AppContent() {
 
   const handleLogout = async () => {
     try {
+      hasManuallyNavigatedRef.current = false;
       setToken(null);
       setActiveFarm(null);
       setDashboardData(null);
-      try {
-        localStorage.removeItem('agrisense_active_farm');
-        localStorage.removeItem('agrisense_saved_farms');
-      } catch {}
+      setUnreadAlertCount(0);
+      setIsAlertsOpen(false);
+      setView('home');
       await logout();
     } catch (error) {
       console.error('Logout error:', error);

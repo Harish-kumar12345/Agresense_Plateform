@@ -5,9 +5,20 @@ const path = require('path');
 const fs = require('fs');
 const { HarvestRecord } = require('../models/HarvestRecord');
 const { FarmActivity } = require('../models/FarmActivity');
-const { requireAuth, optionalAuth } = require('../middleware/auth');
+const { Farm } = require('../models/Farm');
+const { requireAuth } = require('../middleware/auth');
 const { fetchLiveWeather, calculateRealGDD, fetchAllRealData } = require('../services/realDataService');
 const { predictCropYield } = require('../services/mlClient');
+
+async function verifyFarmOwnership(farmId, user) {
+  if (!farmId || typeof farmId !== 'string' || user?.role === 'officer') return true;
+  if (mongoose.connection.readyState !== 1) return true;
+  const farm = await Farm.findOne({ farm_id: farmId.trim() }).select('farmer_id').lean();
+  if (farm && farm.farmer_id && String(farm.farmer_id) !== String(user.sub)) {
+    return false;
+  }
+  return true;
+}
 
 // Load CIBRC PHI Agrochemicals Directory
 let cibrcAgrochemicals = [];
@@ -612,7 +623,7 @@ const inMemoryHarvestRecords = [];
  * 2. Latest 'Sowing' activity recorded in FarmActivity DB
  * 3. Seasonal fallback based on Kharif/Rabi cycle
  */
-async function resolveSowingDate(farmId, cropName, explicitDate) {
+async function resolveSowingDate(farmId, cropName, explicitDate, userId = null, isOfficer = false) {
   if (explicitDate) {
     const d = new Date(explicitDate);
     if (!isNaN(d.getTime())) return d;
@@ -621,11 +632,13 @@ async function resolveSowingDate(farmId, cropName, explicitDate) {
   if (farmId && mongoose.connection.readyState === 1) {
     try {
       const escCrop = String(cropName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const sowingAct = await FarmActivity.findOne({
+      const query = {
         farm_id: farmId,
         crop: new RegExp('^' + escCrop + '$', 'i'),
         activity_type: 'Sowing'
-      }).sort({ date: -1 }).lean();
+      };
+      if (userId && !isOfficer) query.userId = userId;
+      const sowingAct = await FarmActivity.findOne(query).sort({ date: -1 }).lean();
 
       if (sowingAct && sowingAct.date) {
         const d = new Date(sowingAct.date);
@@ -640,11 +653,11 @@ async function resolveSowingDate(farmId, cropName, explicitDate) {
   try {
     const farmActivityModule = require('./farmActivity');
     const inMem = farmActivityModule.inMemoryActivities || [];
-    const isDemo = !farmId || ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(farmId);
-    const sowingInMem = inMem.find(a => 
+    const sowingInMem = inMem.find(a =>
       a.activity_type === 'Sowing' &&
       a.crop && a.crop.toLowerCase() === (cropName || '').toLowerCase() &&
-      (!farmId || a.farm_id === farmId || (isDemo && ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(a.farm_id)))
+      (!farmId || a.farm_id === farmId) &&
+      (!userId || isOfficer || a.userId === userId)
     );
     if (sowingInMem && sowingInMem.date) {
       const d = new Date(sowingInMem.date);
@@ -780,34 +793,42 @@ async function generateDynamicHarvestAlerts({
  * Calculates authentic live GDD, phenological phases, days remaining, ML yield, and storage specs
  */
 async function computeLiveHarvestPlan(rawParams = {}) {
-  const farmId = rawParams.farmId || rawParams.farm_id || 'default_farm';
-  const farmName = rawParams.farmName || rawParams.farm_name || 'Green Valley Farm';
-  const crop = rawParams.crop || 'Rice';
+  const farmId = typeof rawParams.farmId === 'string' && rawParams.farmId.trim()
+    ? rawParams.farmId.trim()
+    : (typeof rawParams.farm_id === 'string' && rawParams.farm_id.trim() ? rawParams.farm_id.trim() : 'default_farm');
+  const farmName = typeof rawParams.farmName === 'string' && rawParams.farmName.trim()
+    ? rawParams.farmName.trim()
+    : (typeof rawParams.farm_name === 'string' && rawParams.farm_name.trim() ? rawParams.farm_name.trim() : 'Green Valley Farm');
+  const crop = typeof rawParams.crop === 'string' && rawParams.crop.trim() ? rawParams.crop.trim() : 'Rice';
   const areaHa = Number(rawParams.areaHectares || rawParams.area_hectares) || 2.5;
-  const lat = Number(rawParams.latitude) || 28.6692;
-  const lon = Number(rawParams.longitude) || 77.4538;
-  const state = rawParams.state || 'Uttar Pradesh';
-  const district = rawParams.district || 'Ghaziabad';
+  const lat = Number.isFinite(Number(rawParams.latitude)) ? Number(rawParams.latitude) : 28.6692;
+  const lon = Number.isFinite(Number(rawParams.longitude)) ? Number(rawParams.longitude) : 77.4538;
+  const state = typeof rawParams.state === 'string' && rawParams.state.trim() ? rawParams.state.trim() : 'Uttar Pradesh';
+  const district = typeof rawParams.district === 'string' && rawParams.district.trim() ? rawParams.district.trim() : 'Ghaziabad';
   const sowingDateStr = rawParams.sowingDateStr || rawParams.sowing_date;
   const manualHarvestDateStr = rawParams.manualHarvestDateStr || rawParams.manual_harvest_date;
   const varietyOrNotes = rawParams.variety || rawParams.notes || '';
+  const userId = rawParams.userId ? String(rawParams.userId) : null;
+  const isOfficer = Boolean(rawParams.isOfficer);
 
   const spec = getCropSpec(crop);
   const durationInfo = resolveCropDuration(crop, varietyOrNotes);
   const cropDurationDays = durationInfo.durationDays;
 
   // 1. Resolve true sowing date
-  const resolvedSowing = await resolveSowingDate(farmId, crop, sowingDateStr);
+  const resolvedSowing = await resolveSowingDate(farmId, crop, sowingDateStr, userId, isOfficer);
   const sowingDate = resolvedSowing || new Date();
   const now = new Date();
   const daysElapsed = Math.max(0, Math.floor((now.getTime() - sowingDate.getTime()) / 86400000));
 
-  // Retrieve field activity log for this crop cycle
+  // Retrieve field activity log for this crop cycle scoped to user unless officer
   let cycleActivities = Array.isArray(rawParams.activities) ? rawParams.activities : [];
   if (cycleActivities.length === 0 && farmId && mongoose.connection.readyState === 1) {
     try {
       const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      cycleActivities = await FarmActivity.find({ farm_id: farmId, crop: new RegExp('^' + escCrop + '$', 'i') })
+      const actQuery = { farm_id: farmId, crop: new RegExp('^' + escCrop + '$', 'i') };
+      if (userId && !isOfficer) actQuery.userId = userId;
+      cycleActivities = await FarmActivity.find(actQuery)
         .sort({ date: -1 })
         .lean();
     } catch (e) {}
@@ -816,10 +837,10 @@ async function computeLiveHarvestPlan(rawParams = {}) {
     try {
       const farmActivityModule = require('./farmActivity');
       const inMem = farmActivityModule.inMemoryActivities || [];
-      const isDemo = !farmId || ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(farmId);
-      cycleActivities = inMem.filter(a => 
-        a.crop && a.crop.toLowerCase() === (crop || '').toLowerCase() &&
-        (!farmId || a.farm_id === farmId || (isDemo && ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(a.farm_id)))
+      cycleActivities = inMem.filter(a =>
+        a.crop && a.crop.toLowerCase() === crop.toLowerCase() &&
+        (!farmId || a.farm_id === farmId) &&
+        (!userId || isOfficer || a.userId === userId)
       );
     } catch (e) {}
   }
@@ -836,7 +857,10 @@ async function computeLiveHarvestPlan(rawParams = {}) {
 
   // Harvest date & window with activity adjustments
   const baseHarvestDate = adjustments.baseHarvestDate;
-  const expHarvestDate = manualHarvestDateStr ? new Date(manualHarvestDateStr) : adjustments.adjustedHarvestDate;
+  const parsedManualDate = manualHarvestDateStr ? new Date(manualHarvestDateStr) : null;
+  const expHarvestDate = (parsedManualDate && !isNaN(parsedManualDate.getTime()))
+    ? parsedManualDate
+    : adjustments.adjustedHarvestDate;
   const daysRemaining = Math.max(0, Math.ceil((expHarvestDate.getTime() - now.getTime()) / 86400000));
   const durationProgressPct = adjustments.growthPercent;
 
@@ -1059,9 +1083,18 @@ async function computeLiveHarvestPlan(rawParams = {}) {
  * POST /api/harvest-management/live-plan
  * Real-time dynamic harvest calculation with live weather, GDD, and ML yield
  */
-router.post('/live-plan', optionalAuth, async (req, res) => {
+router.post('/live-plan', requireAuth, async (req, res) => {
   try {
-    const plan = await computeLiveHarvestPlan(req.body || {});
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const farmId = body.farmId || body.farm_id;
+    if (!(await verifyFarmOwnership(farmId, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm harvest plan' });
+    }
+    const plan = await computeLiveHarvestPlan({
+      ...body,
+      userId: String(req.user.sub),
+      isOfficer: req.user.role === 'officer'
+    });
     return res.json({ success: true, data: plan });
   } catch (error) {
     console.error('Error generating live harvest plan:', error);
@@ -1073,7 +1106,7 @@ router.post('/live-plan', optionalAuth, async (req, res) => {
  * GET /api/harvest-management/live-plan
  * Support query parameters for live harvest planning
  */
-router.get('/live-plan', optionalAuth, async (req, res) => {
+router.get('/live-plan', requireAuth, async (req, res) => {
   try {
     const {
       farm_id,
@@ -1088,17 +1121,26 @@ router.get('/live-plan', optionalAuth, async (req, res) => {
       manual_harvest_date
     } = req.query;
 
+    if (farm_id !== undefined && typeof farm_id !== 'string') {
+      return res.status(400).json({ success: false, error: 'farm_id must be a string' });
+    }
+    if (!(await verifyFarmOwnership(farm_id, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm harvest plan' });
+    }
+
     const plan = await computeLiveHarvestPlan({
       farmId: farm_id,
-      farmName: farm_name,
-      crop,
+      farmName: typeof farm_name === 'string' ? farm_name : undefined,
+      crop: typeof crop === 'string' ? crop : undefined,
       areaHectares: area_hectares,
       latitude,
       longitude,
-      state,
-      district,
-      sowingDateStr: sowing_date,
-      manualHarvestDateStr: manual_harvest_date
+      state: typeof state === 'string' ? state : undefined,
+      district: typeof district === 'string' ? district : undefined,
+      sowingDateStr: typeof sowing_date === 'string' ? sowing_date : undefined,
+      manualHarvestDateStr: typeof manual_harvest_date === 'string' ? manual_harvest_date : undefined,
+      userId: String(req.user.sub),
+      isOfficer: req.user.role === 'officer'
     });
     return res.json({ success: true, data: plan });
   } catch (error) {
@@ -1108,17 +1150,33 @@ router.get('/live-plan', optionalAuth, async (req, res) => {
 });
 
 /**
- * GET /api/harvest-management - Get harvest tracking record(s)
+ * GET /api/harvest-management - Get harvest tracking record(s) scoped to authenticated user
  */
-router.get('/', optionalAuth, async (req, res) => {
+router.get('/', requireAuth, async (req, res) => {
   try {
     const { farm_id, crop, latitude, longitude, area_hectares } = req.query;
+    if (
+      (farm_id !== undefined && typeof farm_id !== 'string') ||
+      (crop !== undefined && typeof crop !== 'string')
+    ) {
+      return res.status(400).json({ success: false, error: 'Query filters must be strings' });
+    }
+
+    const cleanFarmId = typeof farm_id === 'string' && farm_id.trim() ? farm_id.trim() : undefined;
+    const cleanCrop = typeof crop === 'string' && crop.trim() ? crop.trim() : undefined;
+    const isOfficer = req.user.role === 'officer';
+    const userId = String(req.user.sub);
+
+    if (!(await verifyFarmOwnership(cleanFarmId, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm harvest records' });
+    }
 
     if (mongoose.connection.readyState === 1) {
       const filter = {};
-      if (farm_id) filter.farm_id = farm_id;
-      if (crop) {
-        const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!isOfficer) filter.userId = userId;
+      if (cleanFarmId) filter.farm_id = cleanFarmId;
+      if (cleanCrop) {
+        const escCrop = cleanCrop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         filter.crop = new RegExp('^' + escCrop + '$', 'i');
       }
 
@@ -1130,16 +1188,19 @@ router.get('/', optionalAuth, async (req, res) => {
 
     // Dynamic calculation fallback when no record is saved yet
     const plan = await computeLiveHarvestPlan({
-      farmId: farm_id,
-      crop: crop || 'Rice',
+      farmId: cleanFarmId,
+      crop: cleanCrop || 'Rice',
       areaHectares: area_hectares,
       latitude,
-      longitude
+      longitude,
+      userId,
+      isOfficer
     });
 
     const fallbackRecord = {
-      harvest_id: 'harv_' + (farm_id || 'demo') + '_' + (crop || 'Rice'),
-      farm_id: farm_id || 'default_farm',
+      harvest_id: 'harv_' + (cleanFarmId || 'demo') + '_' + (cleanCrop || 'Rice'),
+      farm_id: cleanFarmId || 'default_farm',
+      userId,
       field_name: plan.farm_name,
       crop: plan.crop,
       area_hectares: plan.area_hectares,
@@ -1169,9 +1230,9 @@ router.get('/', optionalAuth, async (req, res) => {
 });
 
 /**
- * POST /api/harvest-management - Save or update harvest tracking record
+ * POST /api/harvest-management - Save or update user-owned harvest tracking record
  */
-router.post('/', optionalAuth, async (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   try {
     const {
       farm_id = 'default_farm',
@@ -1192,58 +1253,106 @@ router.post('/', optionalAuth, async (req, res) => {
       storage_requirement_sqft,
       storage_bags_count,
       storage_moisture_target_pct
-    } = req.body;
+    } = req.body || {};
 
-    if (!crop) {
+    if (typeof crop !== 'string' || !crop.trim()) {
       return res.status(400).json({
         success: false,
-        error: 'Missing required field: crop'
+        error: 'Valid string field crop is required'
       });
     }
 
-    const area = Number(area_hectares) || 2.5;
-    const yieldPerHa = predicted_yield_tha !== undefined ? Number(predicted_yield_tha) : 4.2;
-    const totalProd = expected_production_tons !== undefined ? Number(expected_production_tons) : Number((yieldPerHa * area).toFixed(2));
-    const harvestId = 'harv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+    const safeFarmId = typeof farm_id === 'string' && farm_id.trim() ? farm_id.trim() : 'default_farm';
+    if (!(await verifyFarmOwnership(safeFarmId, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to update harvest record for this farm' });
+    }
 
-    const cleanCrop = String(crop || '').trim();
-    const cleanField = String(field_name || '').trim();
-    const cleanNotes = String(notes || '').trim();
+    const validStatuses = ['Not Ready', 'Approaching', 'Harvest Ready'];
+    if (typeof status !== 'string' || !validStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid status. Must be one of: ${validStatuses.join(', ')}`
+      });
+    }
+
+    const area = Number(area_hectares);
+    if (!Number.isFinite(area) || area <= 0) {
+      return res.status(400).json({ success: false, error: 'area_hectares must be a positive number' });
+    }
+
+    const yieldPerHa = predicted_yield_tha !== undefined ? Number(predicted_yield_tha) : 4.2;
+    if (!Number.isFinite(yieldPerHa) || yieldPerHa < 0) {
+      return res.status(400).json({ success: false, error: 'predicted_yield_tha must be a non-negative number' });
+    }
+
+    const totalProd = expected_production_tons !== undefined ? Number(expected_production_tons) : Number((yieldPerHa * area).toFixed(2));
+    if (!Number.isFinite(totalProd) || totalProd < 0) {
+      return res.status(400).json({ success: false, error: 'expected_production_tons must be a non-negative number' });
+    }
+
+    const parseOptionalDate = (raw, fallback = null) => {
+      if (raw === undefined || raw === null || raw === '') return { ok: true, value: fallback };
+      const d = new Date(raw);
+      return isNaN(d.getTime()) ? { ok: false } : { ok: true, value: d };
+    };
+
+    const parsedSowing = parseOptionalDate(sowing_date, null);
+    const parsedExp = parseOptionalDate(expected_harvest_date, new Date(Date.now() + 60 * 86400000));
+    const parsedManual = parseOptionalDate(manual_harvest_date, null);
+    if (!parsedSowing.ok || !parsedExp.ok || !parsedManual.ok) {
+      return res.status(400).json({ success: false, error: 'Invalid date format supplied for harvest dates' });
+    }
+
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
+    const harvestId = 'harv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+    const cleanCrop = crop.trim();
+    const cleanField = typeof field_name === 'string' && field_name.trim() ? field_name.trim() : 'Farm Field';
+    const cleanNotes = typeof notes === 'string' ? notes.trim() : '';
+
     const recordData = {
-      farm_id,
+      farm_id: safeFarmId,
       field_name: cleanField,
       crop: cleanCrop,
       area_hectares: area,
       predicted_yield_tha: yieldPerHa,
       expected_production_tons: totalProd,
-      current_gdd: Number(current_gdd) || 0,
-      growth_stage,
-      sowing_date: sowing_date ? new Date(sowing_date) : null,
-      expected_harvest_date: expected_harvest_date ? new Date(expected_harvest_date) : new Date(Date.now() + 60 * 86400000),
-      manual_harvest_date: manual_harvest_date ? new Date(manual_harvest_date) : null,
-      harvest_window,
+      current_gdd: Number.isFinite(Number(current_gdd)) ? Number(current_gdd) : 0,
+      growth_stage: typeof growth_stage === 'string' && growth_stage.trim() ? growth_stage.trim() : 'Vegetative',
+      sowing_date: parsedSowing.value,
+      expected_harvest_date: parsedExp.value,
+      manual_harvest_date: parsedManual.value,
+      harvest_window: typeof harvest_window === 'string' ? harvest_window.trim() : '',
       status,
       notes: cleanNotes,
-      required_labour: Number(required_labour) || Math.ceil(area * 5),
-      storage_requirement_sqft: Number(storage_requirement_sqft) || Math.ceil(totalProd * 15),
-      storage_bags_count: Number(storage_bags_count) || Math.ceil(totalProd * 20),
-      storage_moisture_target_pct: Number(storage_moisture_target_pct) || 13.5,
+      required_labour: (required_labour !== undefined && Number.isFinite(Number(required_labour))) ? Number(required_labour) : Math.ceil(area * 5),
+      storage_requirement_sqft: (storage_requirement_sqft !== undefined && Number.isFinite(Number(storage_requirement_sqft))) ? Number(storage_requirement_sqft) : Math.ceil(totalProd * 15),
+      storage_bags_count: (storage_bags_count !== undefined && Number.isFinite(Number(storage_bags_count))) ? Number(storage_bags_count) : Math.ceil(totalProd * 20),
+      storage_moisture_target_pct: (storage_moisture_target_pct !== undefined && Number.isFinite(Number(storage_moisture_target_pct))) ? Number(storage_moisture_target_pct) : 13.5,
       updated_at: new Date()
     };
 
     if (mongoose.connection.readyState === 1) {
+      const upsertFilter = !isOfficer
+        ? { userId, farm_id: safeFarmId, crop: cleanCrop }
+        : { farm_id: safeFarmId, crop: cleanCrop };
       const record = await HarvestRecord.findOneAndUpdate(
-        { farm_id, crop: cleanCrop },
-        { $set: recordData, $setOnInsert: { harvest_id: harvestId } },
-        { upsert: true, new: true }
+        upsertFilter,
+        { $set: recordData, $setOnInsert: { harvest_id: harvestId, userId } },
+        { upsert: true, new: true, runValidators: true }
       );
       return res.status(200).json({ success: true, message: 'Harvest record updated successfully', data: record });
     }
 
-    // In-memory update
-    const idx = inMemoryHarvestRecords.findIndex(r => r.farm_id === farm_id && r.crop.toLowerCase() === cleanCrop.toLowerCase());
+    // In-memory update scoped to user
+    const idx = inMemoryHarvestRecords.findIndex(r =>
+      r.farm_id === safeFarmId &&
+      r.crop.toLowerCase() === cleanCrop.toLowerCase() &&
+      (isOfficer || r.userId === userId)
+    );
     const formattedData = {
       harvest_id: idx !== -1 ? inMemoryHarvestRecords[idx].harvest_id : harvestId,
+      userId,
       ...recordData,
       sowing_date: recordData.sowing_date ? recordData.sowing_date.toISOString() : null,
       expected_harvest_date: recordData.expected_harvest_date.toISOString(),
@@ -1261,9 +1370,9 @@ router.post('/', optionalAuth, async (req, res) => {
 
   } catch (error) {
     console.error('Error saving harvest record:', error);
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Failed to save harvest record: ' + error.message 
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to save harvest record: ' + error.message
     });
   }
 });
@@ -1271,15 +1380,23 @@ router.post('/', optionalAuth, async (req, res) => {
 /**
  * GET /api/harvest-management/alerts - Fetch active context-aware harvest alerts
  */
-router.get('/alerts', optionalAuth, async (req, res) => {
+router.get('/alerts', requireAuth, async (req, res) => {
   try {
     const { farm_id, crop, latitude, longitude } = req.query;
+    if (farm_id !== undefined && typeof farm_id !== 'string') {
+      return res.status(400).json({ success: false, error: 'farm_id must be a string' });
+    }
+    if (!(await verifyFarmOwnership(farm_id, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm harvest alerts' });
+    }
 
     const plan = await computeLiveHarvestPlan({
       farmId: farm_id,
-      crop: crop || 'Rice',
+      crop: typeof crop === 'string' ? crop : 'Rice',
       latitude,
-      longitude
+      longitude,
+      userId: String(req.user.sub),
+      isOfficer: req.user.role === 'officer'
     });
 
     return res.json({ success: true, count: plan.alerts.length, data: plan.alerts });

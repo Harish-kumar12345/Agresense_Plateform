@@ -217,13 +217,16 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
           {/* Login Form */}
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+              <label htmlFor="login-email" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
                 {role === 'officer' ? 'Official Email Address' : 'Email Address'}
               </label>
               <div className="relative flex items-center">
                 <Mail className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   autoCapitalize="none"
@@ -238,7 +241,7 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
 
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                <label htmlFor="login-password" className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
                   Password
                 </label>
                 <button
@@ -252,7 +255,10 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
               <div className="relative flex items-center">
                 <Lock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-10 pr-11 py-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
@@ -375,9 +381,11 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
 
               <form onSubmit={handleResetPassword} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Registered Email</label>
+                  <label htmlFor="reset-email" className="block text-xs font-semibold text-slate-300 mb-1.5">Registered Email</label>
                   <div className="flex gap-2">
                     <input
+                      id="reset-email"
+                      name="resetEmail"
                       type="email"
                       value={resetEmail}
                       onChange={(e) => setResetEmail(e.target.value)}
@@ -400,8 +408,10 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Verification OTP</label>
+                  <label htmlFor="reset-otp" className="block text-xs font-semibold text-slate-300 mb-1.5">Verification OTP</label>
                   <input
+                    id="reset-otp"
+                    name="otp"
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
@@ -414,8 +424,10 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">New Password</label>
+                  <label htmlFor="reset-new-password" className="block text-xs font-semibold text-slate-300 mb-1.5">New Password</label>
                   <input
+                    id="reset-new-password"
+                    name="newPassword"
                     type="password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
@@ -426,8 +438,10 @@ export default function Login({ role, onChangeRole, onLogin, onSwitchToSignup }:
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Confirm New Password</label>
+                  <label htmlFor="reset-confirm-password" className="block text-xs font-semibold text-slate-300 mb-1.5">Confirm New Password</label>
                   <input
+                    id="reset-confirm-password"
+                    name="confirmPassword"
                     type="password"
                     value={confirmResetPassword}
                     onChange={(e) => setConfirmResetPassword(e.target.value)}

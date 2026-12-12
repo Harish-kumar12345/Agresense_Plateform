@@ -71,12 +71,13 @@ export const diseaseRiskService = {
     soilData: Record<string, any>;
     gdd?: number;
   }): DiseaseRiskResult {
+    const numOr = (v: any, fb: number) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : fb;
     const crop = payload.crop || 'Rice';
-    const temp = Number(payload.weatherData?.temperature_c) || 27;
-    const humidity = Number(payload.weatherData?.relative_humidity) || 68;
-    const soilMoisture = Number(payload.soilData?.moisture) || 35;
-    const N = Number(payload.soilData?.nitrogen) || 70;
-    const gdd = payload.gdd || 1450;
+    const temp = numOr(payload.weatherData?.temperature_c, 27);
+    const humidity = numOr(payload.weatherData?.relative_humidity, 68);
+    const soilMoisture = numOr(payload.soilData?.moisture, 35);
+    const N = numOr(payload.soilData?.nitrogen, 190);
+    const gdd = numOr(payload.gdd, 1450);
 
     const cropLower = crop.toLowerCase();
     
@@ -135,7 +136,7 @@ export const diseaseRiskService = {
       const rhSuit = 1 / (1 + Math.exp(-0.16 * (humidity - (p.optHumid - 5))));
 
       let agronomicMult = 1.0;
-      if (p.highN && N > 80) agronomicMult += Math.min(0.25, (N - 80) * 0.0035);
+      if (p.highN && N > 560) agronomicMult += Math.min(0.25, (N - 560) * 0.0015);
       if (p.moist && soilMoisture > 40) agronomicMult += Math.min(0.20, (soilMoisture - 40) * 0.008);
 
       const infectionPressure = (tempSuit * 0.52 + rhSuit * 0.48) * agronomicMult;
@@ -177,8 +178,8 @@ export const diseaseRiskService = {
       },
       {
         factor: 'Soil Aeration & Nitrogen Level',
-        impact: N > 85 ? 'Elevated Vegetative Vulnerability' : 'Optimal Soil Health',
-        description: `Soil Nitrogen is ${N} kg/ha. ${N > 85 ? 'Excess succulent foliar growth increases pest and pathogen attraction.' : 'Balanced soil nutrition helps maintain plant cellular defense.'}`
+        impact: N > 560 ? 'Elevated Vegetative Vulnerability' : N < 280 ? 'Low Soil Nitrogen' : 'Optimal Soil Health',
+        description: `Soil Nitrogen is ${N} kg/ha. ${N > 560 ? 'Excess succulent foliar growth (>560 kg/ha) increases pest and pathogen attraction.' : N < 280 ? 'Low soil nitrogen (<280 kg/ha); apply balanced split-dose fertilization to maintain vigor.' : 'Balanced soil nutrition (280-560 kg/ha) helps maintain plant cellular defense.'}`
       }
     ];
 

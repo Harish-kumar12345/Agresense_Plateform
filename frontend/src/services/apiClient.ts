@@ -30,6 +30,14 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config;
 });
 
+export function hasAuthToken(): boolean {
+  try {
+    return Boolean(localStorage.getItem('agrisense_token'));
+  } catch {
+    return false;
+  }
+}
+
 // Helper for native fetch calls or services wanting direct headers
 export function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {

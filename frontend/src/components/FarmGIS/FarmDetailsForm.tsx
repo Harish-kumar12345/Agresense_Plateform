@@ -157,10 +157,12 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Farm Name */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+          <label htmlFor="farm-details-name" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
             Farm Plot Name <span className="text-emerald-400">*</span>
           </label>
           <input
+            id="farm-details-name"
+            name="farmName"
             type="text"
             required
             value={farmName}
@@ -172,10 +174,12 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
 
         {/* Crop Selection */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+          <label htmlFor="farm-details-crop" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
             Cultivated Crop <span className="text-emerald-400">*</span>
           </label>
           <select
+            id="farm-details-crop"
+            name="crop"
             value={crop}
             onChange={(e) => setCrop(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-[#070D0A]/90 border border-emerald-900/40 rounded-xl text-xs text-white focus:border-emerald-500 focus:bg-[#070D0A] focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all cursor-pointer"
@@ -188,8 +192,10 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
 
         {/* Season Selection */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Agronomic Season</label>
+          <label htmlFor="farm-details-season" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Agronomic Season</label>
           <select
+            id="farm-details-season"
+            name="season"
             value={season}
             onChange={(e) => setSeason(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-[#070D0A]/90 border border-emerald-900/40 rounded-xl text-xs text-white focus:border-emerald-500 focus:bg-[#070D0A] focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all cursor-pointer"
@@ -202,8 +208,10 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
 
         {/* Soil Type */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Soil Classification</label>
+          <label htmlFor="farm-details-soil" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Soil Classification</label>
           <select
+            id="farm-details-soil"
+            name="soilType"
             value={soilType}
             onChange={(e) => setSoilType(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-[#070D0A]/90 border border-emerald-900/40 rounded-xl text-xs text-white focus:border-emerald-500 focus:bg-[#070D0A] focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all cursor-pointer"
@@ -216,8 +224,10 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
 
         {/* Irrigation Type */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Irrigation Scheme</label>
+          <label htmlFor="farm-details-irrigation" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Irrigation Scheme</label>
           <select
+            id="farm-details-irrigation"
+            name="irrigationType"
             value={irrigationType}
             onChange={(e) => setIrrigationType(e.target.value)}
             className="w-full px-3.5 py-2.5 bg-[#070D0A]/90 border border-emerald-900/40 rounded-xl text-xs text-white focus:border-emerald-500 focus:bg-[#070D0A] focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all cursor-pointer"
@@ -230,8 +240,10 @@ export const FarmDetailsForm: React.FC<FarmDetailsFormProps> = ({
 
         {/* Farmer ID */}
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Farmer Cadastral ID</label>
+          <label htmlFor="farm-details-farmer-id" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Farmer Cadastral ID</label>
           <input
+            id="farm-details-farmer-id"
+            name="farmerId"
             type="text"
             value={farmerId}
             onChange={(e) => setFarmerId(e.target.value)}

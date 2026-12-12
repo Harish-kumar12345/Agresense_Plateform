@@ -41,14 +41,18 @@ router.post('/signup', async (req, res) => {
       // Farmer-specific
       phone, district,
       // Officer-specific
-      officerId, department
-    } = req.body;
+      officerId, department,
+    } = req.body || {};
 
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: 'Name, email, and password are required' });
+    if (
+      typeof name !== 'string' || !name.trim() ||
+      typeof email !== 'string' || !email.trim() ||
+      typeof password !== 'string' || !password
+    ) {
+      return res.status(400).json({ error: 'Name, email, and password must be valid non-empty strings' });
     }
 
-    if (!['farmer', 'officer'].includes(role)) {
+    if (typeof role !== 'string' || !['farmer', 'officer'].includes(role)) {
       return res.status(400).json({ error: 'Invalid role. Must be farmer or officer.' });
     }
 
@@ -56,8 +60,12 @@ router.post('/signup', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
-    const cleanEmail = (email || '').trim().toLowerCase();
-    const cleanName = (name || '').trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+    const safePhone = typeof phone === 'string' ? phone.trim() : '';
+    const safeDistrict = typeof district === 'string' ? district.trim() : '';
+    const safeOfficerId = typeof officerId === 'string' ? officerId.trim() : '';
+    const safeDepartment = typeof department === 'string' ? department.trim() : '';
 
     // Check if user already exists (case-insensitive)
     const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -81,11 +89,11 @@ router.post('/signup', async (req, res) => {
       role,
       isVerified,
       // Farmer fields
-      phone:    phone    || '',
-      district: district || '',
+      phone:    safePhone,
+      district: safeDistrict,
       // Officer fields
-      officerId:  officerId  || '',
-      department: department || '',
+      officerId:  safeOfficerId,
+      department: safeDepartment,
     });
 
     // For officers: return success but NO JWT (they can't log in until verified)
@@ -124,14 +132,17 @@ router.post('/signup', async (req, res) => {
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password, role } = req.body;
+    const { email, password, role } = req.body || {};
 
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Valid email and password are required' });
+    }
+    if (role !== undefined && (typeof role !== 'string' || !['farmer', 'officer'].includes(role))) {
+      return res.status(400).json({ error: 'Invalid role filter' });
     }
 
-    const cleanEmail = String(email).trim().toLowerCase();
-    const cleanPassword = String(password);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password;
 
     console.log(`🔑 Login attempt for: "${cleanEmail}" (role requested: ${role || 'any'})`);
 
@@ -221,8 +232,8 @@ function createMailTransporter() {
 router.post('/forgot-password', async (req, res) => {
   try {
     const { email } = req.body || {};
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required' });
+    if (typeof email !== 'string' || !email.trim()) {
+      return res.status(400).json({ error: 'Valid email is required' });
     }
 
     const transporter = createMailTransporter();
@@ -232,7 +243,7 @@ router.post('/forgot-password', async (req, res) => {
       });
     }
 
-    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanEmail = email.trim().toLowerCase();
     const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const user = await User.findOne({
       email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
@@ -276,12 +287,17 @@ router.post('/reset-password', optionalAuth, async (req, res) => {
   try {
     const { email, otp, currentPassword, newPassword } = req.body || {};
 
-    if (!newPassword) {
-      return res.status(400).json({ error: 'New password is required' });
+    if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ error: 'New password must be a string of at least 6 non-space characters' });
     }
-
-    if (String(newPassword).length < 6) {
-      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    if (email !== undefined && typeof email !== 'string') {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+    if (otp !== undefined && typeof otp !== 'string') {
+      return res.status(400).json({ error: 'Invalid OTP format' });
+    }
+    if (currentPassword !== undefined && typeof currentPassword !== 'string') {
+      return res.status(400).json({ error: 'Invalid current password format' });
     }
 
     let user = null;
@@ -292,21 +308,21 @@ router.post('/reset-password', optionalAuth, async (req, res) => {
       if (!user) {
         return res.status(404).json({ error: 'Authenticated user account not found.' });
       }
-      if (email && String(email).trim().toLowerCase() !== user.email.toLowerCase()) {
+      if (email && email.trim().toLowerCase() !== user.email.toLowerCase()) {
         return res.status(403).json({ error: 'Forbidden: you can only reset your own password.' });
       }
       if (currentPassword !== undefined) {
-        const validCurrent = await bcrypt.compare(String(currentPassword), user.passwordHash);
+        const validCurrent = await bcrypt.compare(currentPassword, user.passwordHash);
         if (!validCurrent) {
           return res.status(401).json({ error: 'Current password is incorrect.' });
         }
       }
     } else {
       // Unauthenticated forgot-password reset: requires email + valid, unexpired OTP
-      if (!email || !otp) {
+      if (!email || !email.trim() || !otp || !otp.trim()) {
         return res.status(401).json({ error: 'Email and verification OTP are required to reset password.' });
       }
-      const cleanEmail = String(email).trim().toLowerCase();
+      const cleanEmail = email.trim().toLowerCase();
       const escapedEmail = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       user = await User.findOne({
         email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
@@ -322,13 +338,13 @@ router.post('/reset-password', optionalAuth, async (req, res) => {
         return res.status(400).json({ error: 'Verification OTP has expired. Please request a new code.' });
       }
 
-      const validOtp = await bcrypt.compare(String(otp).trim(), user.resetOtpHash);
+      const validOtp = await bcrypt.compare(otp.trim(), user.resetOtpHash);
       if (!validOtp) {
         return res.status(400).json({ error: 'Invalid verification OTP.' });
       }
     }
 
-    user.passwordHash = await bcrypt.hash(String(newPassword).trim(), 10);
+    user.passwordHash = await bcrypt.hash(newPassword.trim(), 10);
     user.resetOtpHash = '';
     user.resetOtpExpires = null;
     await user.save();

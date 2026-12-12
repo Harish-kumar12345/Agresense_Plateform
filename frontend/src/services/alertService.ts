@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { API_ORIGIN } from './apiClient';
+import { API_ORIGIN, getAuthHeaders, hasAuthToken } from './apiClient';
 
 export type AlertType = 'weather' | 'soil' | 'disease' | 'crop_gdd' | 'yield' | 'inventory' | 'market';
 export type AlertSeverity = 'Info' | 'Warning' | 'High' | 'Critical';
@@ -27,12 +27,6 @@ const backendUrl = API_ORIGIN;
 const LOCAL_STORAGE_KEY = 'agrisense_smart_alerts_cache';
 const DISMISSED_STORAGE_KEY = 'agrisense_dismissed_alerts_cache';
 const SOUND_MUTED_KEY = 'agrisense_alerts_sound_muted';
-
-function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('agrisense_token');
-  if (!token) return {};
-  return { Authorization: `Bearer ${token}` };
-}
 
 const getLocalCache = (): SmartAlert[] => {
   try {
@@ -125,34 +119,36 @@ export const alertService = {
     const dismissed = getDismissedKeys();
     const currentCache = getLocalCache();
 
-    try {
-      const response = await axios.post(`${backendUrl}/api/alerts/evaluate`, telemetry, {
-        headers: getAuthHeaders(),
-        timeout: 3500
-      });
-      if (response.data && response.data.alerts) {
-        const rawAlerts: SmartAlert[] = response.data.alerts;
-        
-        // Filter out dismissed alerts and preserve existing read states
-        const mergedAlerts: SmartAlert[] = [];
-        for (const raw of rawAlerts) {
-          const key = raw.dedup_key || raw._id || raw.id || '';
-          if (dismissed.has(key)) continue;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.post(`${backendUrl}/api/alerts/evaluate`, telemetry, {
+          headers: getAuthHeaders(),
+          timeout: 3500
+        });
+        if (response.data && response.data.alerts) {
+          const rawAlerts: SmartAlert[] = response.data.alerts;
 
-          const existing = currentCache.find(c => (c.dedup_key && c.dedup_key === raw.dedup_key) || (c._id && c._id === raw._id));
-          if (existing) {
-            mergedAlerts.push({ ...raw, status: existing.status });
-          } else {
-            mergedAlerts.push({ ...raw, status: raw.status || 'unread' });
+          // Filter out dismissed alerts and preserve existing read states
+          const mergedAlerts: SmartAlert[] = [];
+          for (const raw of rawAlerts) {
+            const key = raw.dedup_key || raw._id || raw.id || '';
+            if (dismissed.has(key)) continue;
+
+            const existing = currentCache.find(c => (c.dedup_key && c.dedup_key === raw.dedup_key) || (c._id && c._id === raw._id));
+            if (existing) {
+              mergedAlerts.push({ ...raw, status: existing.status });
+            } else {
+              mergedAlerts.push({ ...raw, status: raw.status || 'unread' });
+            }
           }
-        }
 
-        setLocalCache(mergedAlerts);
-        notifyAlertListeners(mergedAlerts);
-        return mergedAlerts;
+          setLocalCache(mergedAlerts);
+          notifyAlertListeners(mergedAlerts);
+          return mergedAlerts;
+        }
+      } catch (e) {
+        // Backend not running or offline, evaluate via intelligent client fallback
       }
-    } catch (e) {
-      // Backend not running or offline, evaluate via intelligent client fallback
     }
 
     return this.evaluateClientFallback(telemetry);
@@ -162,25 +158,27 @@ export const alertService = {
   async getAlerts(filter: { farm_id?: string; severity?: string; alert_type?: string; status?: string } = {}): Promise<{ alerts: SmartAlert[]; unreadCount: number }> {
     const dismissed = getDismissedKeys();
 
-    try {
-      const response = await axios.get(`${backendUrl}/api/alerts`, {
-        params: filter,
-        headers: getAuthHeaders(),
-        timeout: 3500
-      });
-      if (response.data && response.data.alerts) {
-        const activeList = (response.data.alerts as SmartAlert[]).filter(a => {
-          const k = a.dedup_key || a._id || a.id || '';
-          return !dismissed.has(k);
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.get(`${backendUrl}/api/alerts`, {
+          params: filter,
+          headers: getAuthHeaders(),
+          timeout: 3500
         });
+        if (response.data && response.data.alerts) {
+          const activeList = (response.data.alerts as SmartAlert[]).filter(a => {
+            const k = a.dedup_key || a._id || a.id || '';
+            return !dismissed.has(k);
+          });
 
-        setLocalCache(activeList);
-        const unreadCount = activeList.filter(a => a.status === 'unread').length;
-        notifyAlertListeners(activeList);
-        return { alerts: activeList, unreadCount };
+          setLocalCache(activeList);
+          const unreadCount = activeList.filter(a => a.status === 'unread').length;
+          notifyAlertListeners(activeList);
+          return { alerts: activeList, unreadCount };
+        }
+      } catch (e) {
+        // Fallback to local storage
       }
-    } catch (e) {
-      // Fallback to local storage
     }
 
     let list = getLocalCache().filter(a => {
@@ -199,12 +197,14 @@ export const alertService = {
 
   // Mark single alert as read
   async markAsRead(alertId: string): Promise<boolean> {
-    try {
-      await axios.patch(`${backendUrl}/api/alerts/${alertId}/read`, {}, {
-        headers: getAuthHeaders(),
-        timeout: 3000
-      });
-    } catch (e) {}
+    if (hasAuthToken()) {
+      try {
+        await axios.patch(`${backendUrl}/api/alerts/${alertId}/read`, {}, {
+          headers: getAuthHeaders(),
+          timeout: 3000
+        });
+      } catch (e) {}
+    }
 
     const cache = getLocalCache();
     const updated = cache.map(a => (a._id === alertId || a.id === alertId ? { ...a, status: 'read' as AlertStatus } : a));
@@ -215,12 +215,14 @@ export const alertService = {
 
   // Mark all alerts as read
   async markAllAsRead(farmId?: string): Promise<boolean> {
-    try {
-      await axios.patch(`${backendUrl}/api/alerts/read-all`, { farm_id: farmId }, {
-        headers: getAuthHeaders(),
-        timeout: 3000
-      });
-    } catch (e) {}
+    if (hasAuthToken()) {
+      try {
+        await axios.patch(`${backendUrl}/api/alerts/read-all`, { farm_id: farmId }, {
+          headers: getAuthHeaders(),
+          timeout: 3000
+        });
+      } catch (e) {}
+    }
 
     const cache = getLocalCache();
     const updated = cache.map(a => (!farmId || a.farm_id === farmId ? { ...a, status: 'read' as AlertStatus } : a));
@@ -239,12 +241,14 @@ export const alertService = {
       if (target.id) addDismissedKey(target.id);
     }
 
-    try {
-      await axios.delete(`${backendUrl}/api/alerts/${alertId}`, {
-        headers: getAuthHeaders(),
-        timeout: 3000
-      });
-    } catch (e) {}
+    if (hasAuthToken()) {
+      try {
+        await axios.delete(`${backendUrl}/api/alerts/${alertId}`, {
+          headers: getAuthHeaders(),
+          timeout: 3000
+        });
+      } catch (e) {}
+    }
 
     const updated = cache.filter(a => a._id !== alertId && a.id !== alertId);
     setLocalCache(updated);

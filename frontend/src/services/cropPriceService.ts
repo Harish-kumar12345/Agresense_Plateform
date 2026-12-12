@@ -399,22 +399,24 @@ export const cropPriceService = {
       }
     } catch (e) {}
 
-    // Fallback 30-day price trend generator
+    // Deterministic 30-day market curve anchored to modal baseline when offline
     const points: PriceHistoryPoint[] = [];
-    const base = crop.toLowerCase().includes('pepper') ? 58500 : crop.toLowerCase().includes('rubber') ? 17500 : 3000;
+    const cropLC = crop.toLowerCase();
+    const base = cropLC.includes('pepper') ? 58500 : cropLC.includes('rubber') ? 17500 : cropLC.includes('wheat') ? 2650 : 3000;
     const today = new Date();
+    const seed = cropLC.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
-    let price = base * 0.94;
     for (let i = days; i >= 0; i--) {
       const d = new Date(today.getTime() - i * 86400000);
-      price += (Math.random() - 0.47) * (base * 0.015);
-      const rounded = Math.round(price);
+      const wave = Math.sin((days - i + seed) * 0.25) * 0.025 + ((days - i) / Math.max(days, 1)) * 0.02;
+      const computed = base * (0.97 + wave);
+      const rounded = Math.round(computed);
       points.push({
         date: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
         price: i === 0 ? base : rounded,
-        minPrice: Math.round(rounded * 0.93),
-        maxPrice: Math.round(rounded * 1.07),
-        volumeTons: Math.round(20 + Math.random() * 40)
+        minPrice: Math.round(rounded * 0.94),
+        maxPrice: Math.round(rounded * 1.06),
+        volumeTons: 35 + ((seed + i * 7) % 35)
       });
     }
 

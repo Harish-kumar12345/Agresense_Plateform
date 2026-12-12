@@ -326,7 +326,7 @@ export function lookupCropDuration(cropName?: string, varietyOrNotes?: string): 
   let chosenVariety = 'Medium / Standard';
   let chosenRange: [number, number] = [chosenDuration - 10, chosenDuration + 10];
 
-  if (rule.varieties && varietyOrNotes) {
+  if (rule.varieties && typeof varietyOrNotes === 'string' && varietyOrNotes.trim()) {
     const text = varietyOrNotes.toLowerCase();
     if (text.includes('short') || text.includes('early') || text.includes('hybrid early') || text.includes('quick') || text.includes('pioneer 3396') || text.includes('dkc 9108') || text.includes('pusa bold') || text.includes('pukhraj')) {
       chosenDuration = rule.varieties.short.durationDays;

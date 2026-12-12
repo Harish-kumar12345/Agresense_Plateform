@@ -12,23 +12,26 @@ const MODEL_NAME = 'LightGBM Regressor (Production Model trained on 345,000+ Ind
  * medians from crop_production_india.csv (DES, Ministry of Agriculture).
  */
 function buildRealHistoricalSeries(crop, state, district, predictedYield) {
+  const cleanCrop = typeof crop === 'string' && crop.trim() ? crop.trim() : 'Rice';
   const matchedCropKey = Object.keys(HIST_BENCHMARKS).find(
-    k => k.toLowerCase() === String(crop).toLowerCase() || String(crop).toLowerCase().includes(k.toLowerCase())
+    k => k.toLowerCase() === cleanCrop.toLowerCase() || cleanCrop.toLowerCase().includes(k.toLowerCase())
   ) || 'Rice';
 
   const cropData = HIST_BENCHMARKS[matchedCropKey] || HIST_BENCHMARKS.Rice;
   let regionalBaseYield = cropData.all_india_median_yield;
 
-  if (state && cropData.states) {
+  if (typeof state === 'string' && state.trim() && cropData.states) {
+    const cleanState = state.trim().toLowerCase();
     const matchedStateKey = Object.keys(cropData.states).find(
-      s => s.toLowerCase() === String(state).toLowerCase() || String(state).toLowerCase().includes(s.toLowerCase())
+      s => s.toLowerCase() === cleanState || cleanState.includes(s.toLowerCase())
     );
     if (matchedStateKey) {
       const stateObj = cropData.states[matchedStateKey];
       regionalBaseYield = stateObj.state_median_yield;
-      if (district && stateObj.districts) {
+      if (typeof district === 'string' && district.trim() && stateObj.districts) {
+        const cleanDist = district.trim().toLowerCase();
         const matchedDistKey = Object.keys(stateObj.districts).find(
-          d => d.toLowerCase() === String(district).toLowerCase() || String(district).toLowerCase().includes(d.toLowerCase())
+          d => d.toLowerCase() === cleanDist || cleanDist.includes(d.toLowerCase())
         );
         if (matchedDistKey) {
           regionalBaseYield = stateObj.districts[matchedDistKey].median_yield;
@@ -60,14 +63,14 @@ function buildRealHistoricalSeries(crop, state, district, predictedYield) {
  */
 router.post('/predict-yield', optionalAuth, async (req, res) => {
   try {
-    const payload = req.body || {};
+    const payload = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
 
     const requiredFeatures = [
       'crop',
       'farm_area_ha'
     ];
 
-    const missingFeatures = requiredFeatures.filter(f => payload[f] === undefined || payload[f] === null);
+    const missingFeatures = requiredFeatures.filter(f => payload[f] === undefined || payload[f] === null || payload[f] === '');
 
     if (missingFeatures.length > 0) {
       return res.status(400).json({
@@ -79,8 +82,12 @@ router.post('/predict-yield', optionalAuth, async (req, res) => {
       });
     }
 
+    if (typeof payload.crop !== 'string' || !payload.crop.trim()) {
+      return res.status(400).json({ success: false, message: 'crop must be a non-empty string' });
+    }
+
     const areaNum = Number(payload.farm_area_ha);
-    if (isNaN(areaNum) || areaNum <= 0) {
+    if (!Number.isFinite(areaNum) || areaNum <= 0) {
       return res.status(400).json({
         success: false,
         message: 'farm_area_ha must be a positive number greater than 0'
@@ -138,10 +145,10 @@ router.post(['/auto-predict', '/predict-yield-auto'], optionalAuth, async (req, 
     const lat = Number(latitude);
     const lon = Number(longitude);
 
-    if (!crop || isNaN(area) || area <= 0 || isNaN(lat) || isNaN(lon)) {
+    if (typeof crop !== 'string' || !crop.trim() || !Number.isFinite(area) || area <= 0 || !Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) {
       return res.status(400).json({
         success: false,
-        message: 'Required valid fields: crop, positive farm_area_ha (> 0), numeric latitude, numeric longitude'
+        message: 'Required valid fields: string crop, positive farm_area_ha (> 0), valid latitude (-90..90), valid longitude (-180..180)'
       });
     }
 

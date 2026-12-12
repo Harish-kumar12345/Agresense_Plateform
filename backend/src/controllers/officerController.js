@@ -6,6 +6,7 @@ const { Query } = require('../models/Query');
 const { AuditLog } = require('../models/AuditLog');
 const { OfficerAlertPreferences } = require('../models/OfficerAlertPreferences');
 const { getJwtSecret } = require('../middleware/auth');
+const { getDistrictSoilFallback } = require('../services/realDataService');
 
 const path = require('path');
 const fs = require('fs');
@@ -152,19 +153,20 @@ let inMemoryQueries = [
 
 async function validateOfficer(req, res) {
   try {
-    console.log('🔐 Officer login attempt:', req.body.email);
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: 'email and password required' });
+    const { email, password } = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Valid email and password strings required' });
     }
+    const cleanEmail = email.trim().toLowerCase();
+    console.log('🔐 Officer login attempt:', cleanEmail);
 
     let user = null;
     if (mongoose.connection.readyState === 1) {
-      user = await User.findOne({ email: String(email).trim().toLowerCase(), role: 'officer' });
+      user = await User.findOne({ email: cleanEmail, role: 'officer' });
       if (!user) {
         return res.status(401).json({ error: 'invalid credentials' });
       }
-      const ok = await bcrypt.compare(String(password), user.passwordHash);
+      const ok = await bcrypt.compare(password, user.passwordHash);
       if (!ok) {
         return res.status(401).json({ error: 'invalid credentials' });
       }
@@ -193,17 +195,37 @@ async function validateOfficer(req, res) {
   }
 }
 
+function enrichQueryRecord(q, userMap = {}) {
+  const uid = q.userId ? String(q.userId) : '';
+  const user = userMap[uid] || null;
+  const meta = q.metadata && typeof q.metadata === 'object' ? q.metadata : {};
+  return {
+    ...q,
+    farmer_name: q.farmer_name || meta.farmer_name || user?.name || (meta.farmer_id === 'guest' ? 'Guest Farmer' : 'Registered Farmer'),
+    farmer_phone: q.farmer_phone || meta.farmer_phone || user?.phone || '',
+    district: q.district || meta.district || meta.location || user?.district || 'Regional',
+    crop: q.crop || meta.crop || 'General Crop'
+  };
+}
+
 async function listOfficerQueries(req, res) {
   try {
     if (mongoose.connection.readyState === 1) {
       const queries = await Query.find({}).sort({ createdAt: -1 }).limit(200).lean();
-      return res.json({ success: true, count: queries.length, queries });
+      const userIds = Array.from(new Set(queries.map(q => q.userId).filter(Boolean).map(String)));
+      const users = userIds.length > 0
+        ? await User.find({ _id: { $in: userIds } }).select('name phone district email').lean()
+        : [];
+      const userMap = {};
+      users.forEach(u => { userMap[String(u._id)] = u; });
+      const enriched = queries.map(q => enrichQueryRecord(q, userMap));
+      return res.json({ success: true, count: enriched.length, queries: enriched });
     }
-    // In-memory fallback
-    res.json({ success: true, count: inMemoryQueries.length, queries: inMemoryQueries });
+    // In-memory fallback (only when MongoDB is disconnected)
+    return res.json({ success: true, count: inMemoryQueries.length, queries: inMemoryQueries });
   } catch (err) {
     console.error('Error listing queries:', err);
-    res.json({ success: true, count: inMemoryQueries.length, queries: inMemoryQueries });
+    return res.status(500).json({ success: false, error: 'Failed to fetch farmer queries' });
   }
 }
 
@@ -214,11 +236,12 @@ async function listOfficerQueries(req, res) {
 async function resolveOfficerQuery(req, res) {
   try {
     const { id } = req.params;
-    const { resolution, advisory_notes } = req.body;
-    const responseText = (resolution || advisory_notes || '').trim();
+    const { resolution, advisory_notes } = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawText = resolution !== undefined ? resolution : advisory_notes;
+    const responseText = typeof rawText === 'string' ? rawText.trim() : '';
 
     if (!responseText) {
-      return res.status(400).json({ error: 'Resolution or official advisory text is required.' });
+      return res.status(400).json({ error: 'Valid resolution or official advisory text string is required.' });
     }
 
     const officerId = req.user?.sub || req.user?._id || 'off_01';
@@ -238,10 +261,16 @@ async function resolveOfficerQuery(req, res) {
           'metadata.answered_at': new Date().toISOString()
         },
         { new: true }
-      );
+      ).lean();
 
       if (!query) {
         return res.status(404).json({ error: 'Inquiry ticket not found.' });
+      }
+
+      let userMap = {};
+      if (query.userId) {
+        const u = await User.findById(query.userId).select('name phone district email').lean();
+        if (u) userMap[String(u._id)] = u;
       }
 
       // Record in immutable audit trail
@@ -261,7 +290,7 @@ async function resolveOfficerQuery(req, res) {
         console.warn('AuditLog record error:', auditErr.message);
       }
 
-      return res.json({ success: true, query });
+      return res.json({ success: true, query: enrichQueryRecord(query, userMap) });
     }
 
     // In-memory fallback
@@ -306,22 +335,24 @@ async function resolveOfficerQuery(req, res) {
  */
 async function broadcastDistrictAlert(req, res) {
   try {
-    const { district, title, severity, message, action_recommendation } = req.body;
-    if (!title || !message) {
-      return res.status(400).json({ error: 'Title and message are required for emergency broadcast.' });
+    const { district, title, severity, message, action_recommendation } = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof title !== 'string' || !title.trim() || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'Valid string title and message are required for emergency broadcast.' });
     }
 
+    const validSeverities = ['Critical', 'High', 'Warning', 'Info'];
+    const safeSeverity = (typeof severity === 'string' && validSeverities.includes(severity)) ? severity : 'High';
     const officerId = req.user?.sub || req.user?._id || 'off_01';
     const officerName = req.user?.name || req.user?.email || 'Authorized Agricultural Officer';
     const ipAddress = req.ip || req.connection?.remoteAddress || '127.0.0.1';
 
     const broadcastRecord = {
       broadcast_id: 'bc_' + Date.now(),
-      district: district || 'All Monitored Districts',
+      district: (typeof district === 'string' && district.trim()) ? district.trim() : 'All Monitored Districts',
       title: title.trim(),
-      severity: severity || 'High',
+      severity: safeSeverity,
       message: message.trim(),
-      action_recommendation: (action_recommendation || '').trim(),
+      action_recommendation: typeof action_recommendation === 'string' ? action_recommendation.trim() : '',
       dispatched_by: officerName,
       created_at: new Date().toISOString()
     };
@@ -436,6 +467,9 @@ async function getOfficerFarmsOverview(req, res) {
             boundary_coordinates = f.boundary_coordinates;
           }
 
+          const farmLat = Number.isFinite(Number(f.latitude)) ? Number(f.latitude) : 28.6692;
+          const farmLon = Number.isFinite(Number(f.longitude)) ? Number(f.longitude) : 77.4538;
+          const districtSoil = getDistrictSoilFallback(farmLat, farmLon, state, district);
           const areaHa = Number(f.area_hectares) || 2.0;
           const yieldTha = Number(f.predicted_yield_tha) || 5.1;
           const expectedProduction = f.expected_production_tons ?? Math.round(areaHa * yieldTha * 10) / 10;
@@ -450,17 +484,17 @@ async function getOfficerFarmsOverview(req, res) {
             location_name: f.location_name || `${district}, ${state}`,
             district,
             state,
-            latitude: Number(f.latitude) || 28.6692,
-            longitude: Number(f.longitude) || 77.4538,
+            latitude: farmLat,
+            longitude: farmLon,
             boundary_coordinates,
             crop,
             area_hectares: areaHa,
             soil_type: soilType,
-            soil_moisture: f.soil_moisture ?? 54,
-            ph: f.ph ?? 6.6,
-            nitrogen: f.nitrogen ?? 48,
-            phosphorus: f.phosphorus ?? 30,
-            potassium: f.potassium ?? 32,
+            soil_moisture: f.soil_moisture ?? districtSoil.soil_moisture_pct ?? 42,
+            ph: f.ph ?? districtSoil.soil_ph ?? 6.8,
+            nitrogen: f.nitrogen ?? districtSoil.soil_n ?? 190,
+            phosphorus: f.phosphorus ?? districtSoil.soil_p ?? 25,
+            potassium: f.potassium ?? districtSoil.soil_k ?? 215,
             predicted_yield_tha: yieldTha,
             expected_production_tons: expectedProduction,
             risk_level: f.risk_level || 'LOW',
@@ -541,6 +575,9 @@ async function getOfficerFarmsOverview(req, res) {
             }
             const areaHa = Number(f.area_hectares) || 2.5;
             const yieldTha = 5.2;
+            const fbLat = Number.isFinite(Number(f.latitude)) ? Number(f.latitude) : 28.6692;
+            const fbLon = Number.isFinite(Number(f.longitude)) ? Number(f.longitude) : 77.4538;
+            const fbSoil = getDistrictSoilFallback(fbLat, fbLon, state || 'Uttar Pradesh', district || 'Ghaziabad');
 
             fallbackFarms.push({
               farm_id: f.farm_id,
@@ -551,17 +588,17 @@ async function getOfficerFarmsOverview(req, res) {
               location_name: f.location_name,
               district: district || 'Ghaziabad',
               state: state || 'Uttar Pradesh',
-              latitude: Number(f.latitude) || 28.6692,
-              longitude: Number(f.longitude) || 77.4538,
+              latitude: fbLat,
+              longitude: fbLon,
               boundary_coordinates,
               crop: f.crop || 'Rice',
               area_hectares: areaHa,
               soil_type: f.soil_type || 'Clay Loam',
-              soil_moisture: 52,
-              ph: 6.8,
-              nitrogen: 48,
-              phosphorus: 28,
-              potassium: 30,
+              soil_moisture: fbSoil.soil_moisture_pct ?? 42,
+              ph: fbSoil.soil_ph ?? 6.8,
+              nitrogen: fbSoil.soil_n ?? 190,
+              phosphorus: fbSoil.soil_p ?? 25,
+              potassium: fbSoil.soil_k ?? 215,
               predicted_yield_tha: yieldTha,
               expected_production_tons: Math.round(areaHa * yieldTha * 10) / 10,
               risk_level: 'LOW',
@@ -705,28 +742,57 @@ async function getOfficerFarmsOverview(req, res) {
  */
 async function listAuditLogs(req, res) {
   try {
-    const { action_type, officer, start_date, end_date, limit = 100 } = req.query;
+    const strParam = (val, def = '') => (typeof val === 'string' ? val.trim() : def);
+    if (
+      (req.query.action_type !== undefined && typeof req.query.action_type !== 'string') ||
+      (req.query.officer !== undefined && typeof req.query.officer !== 'string') ||
+      (req.query.start_date !== undefined && typeof req.query.start_date !== 'string') ||
+      (req.query.end_date !== undefined && typeof req.query.end_date !== 'string')
+    ) {
+      return res.status(400).json({ success: false, error: 'Audit log query parameters must be strings' });
+    }
+
+    const action_type = strParam(req.query.action_type);
+    const officer = strParam(req.query.officer);
+    const start_date = strParam(req.query.start_date);
+    const end_date = strParam(req.query.end_date);
+    const limitNum = Math.min(500, Math.max(1, parseInt(strParam(req.query.limit, '100'), 10) || 100));
+
+    let startDateObj = null;
+    let endDateObj = null;
+    if (start_date) {
+      startDateObj = new Date(start_date);
+      if (isNaN(startDateObj.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid start_date format' });
+      }
+    }
+    if (end_date) {
+      endDateObj = new Date(end_date);
+      if (isNaN(endDateObj.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid end_date format' });
+      }
+    }
 
     let logs = [];
     if (mongoose.connection.readyState === 1) {
       const filter = {};
       if (action_type && action_type !== 'ALL') filter.action_type = action_type;
       if (officer && officer !== 'ALL') {
-        const escapedOfficer = String(officer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedOfficer = officer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         filter.$or = [
           { officer_id: officer },
           { officer_name: new RegExp(escapedOfficer, 'i') }
         ];
       }
-      if (start_date || end_date) {
+      if (startDateObj || endDateObj) {
         filter.created_at = {};
-        if (start_date) filter.created_at.$gte = new Date(start_date);
-        if (end_date) filter.created_at.$lte = new Date(end_date);
+        if (startDateObj) filter.created_at.$gte = startDateObj;
+        if (endDateObj) filter.created_at.$lte = endDateObj;
       }
 
       logs = await AuditLog.find(filter)
         .sort({ created_at: -1 })
-        .limit(Number(limit))
+        .limit(limitNum)
         .lean();
     } else {
       // In-memory fallback
@@ -735,14 +801,16 @@ async function listAuditLogs(req, res) {
         logs = logs.filter(l => l.action_type === action_type);
       }
       if (officer && officer !== 'ALL') {
-        logs = logs.filter(l => l.officer_id === officer || l.officer_name.toLowerCase().includes(officer.toLowerCase()));
+        const officerLC = officer.toLowerCase();
+        logs = logs.filter(l => l.officer_id === officer || (typeof l.officer_name === 'string' && l.officer_name.toLowerCase().includes(officerLC)));
       }
-      if (start_date) {
-        logs = logs.filter(l => new Date(l.created_at) >= new Date(start_date));
+      if (startDateObj) {
+        logs = logs.filter(l => new Date(l.created_at) >= startDateObj);
       }
-      if (end_date) {
-        logs = logs.filter(l => new Date(l.created_at) <= new Date(end_date));
+      if (endDateObj) {
+        logs = logs.filter(l => new Date(l.created_at) <= endDateObj);
       }
+      logs = logs.slice(0, limitNum);
     }
 
     res.json({
@@ -769,10 +837,28 @@ async function createAuditLogEntry(req, res) {
       details,
       before_value,
       after_value
-    } = req.body;
+    } = req.body && typeof req.body === 'object' ? req.body : {};
 
-    if (!action_type || !target_id || !details) {
-      return res.status(400).json({ error: 'Missing required audit log parameters.' });
+    if (
+      typeof action_type !== 'string' || !action_type.trim() ||
+      typeof target_id !== 'string' || !target_id.trim() ||
+      typeof details !== 'string' || !details.trim()
+    ) {
+      return res.status(400).json({ error: 'Valid string action_type, target_id, and details are required.' });
+    }
+
+    const validActions = [
+      'ADVISORY_DISPATCHED', 'INCIDENT_STATUS_CHANGED', 'INVENTORY_ADJUSTED',
+      'HARVEST_UPDATED', 'REPORT_EXPORTED_PDF', 'REPORT_EXPORTED_CSV',
+      'SETTINGS_UPDATED', 'FARM_INSPECTED', 'BROADCAST_ALERT_DISPATCHED', 'QUERY_RESOLVED'
+    ];
+    const validTargets = ['farm', 'incident', 'inventory_item', 'harvest_batch', 'report', 'alert_preferences', 'query', 'broadcast'];
+    if (!validActions.includes(action_type.trim())) {
+      return res.status(400).json({ error: 'Invalid audit action_type.' });
+    }
+    const cleanTargetType = typeof target_type === 'string' && target_type.trim() ? target_type.trim() : 'farm';
+    if (!validTargets.includes(cleanTargetType)) {
+      return res.status(400).json({ error: 'Invalid audit target_type.' });
     }
 
     const officerId = req.user?.sub || req.user?._id || 'off_01';
@@ -782,12 +868,12 @@ async function createAuditLogEntry(req, res) {
     const logRecord = {
       officer_id: String(officerId),
       officer_name: officerName,
-      action_type,
-      target_id: String(target_id),
-      target_type: target_type || 'farm',
-      details,
-      before_value: before_value || null,
-      after_value: after_value || null,
+      action_type: action_type.trim(),
+      target_id: target_id.trim(),
+      target_type: cleanTargetType,
+      details: details.trim(),
+      before_value: before_value ?? null,
+      after_value: after_value ?? null,
       ip_address: ipAddress,
       created_at: new Date().toISOString()
     };
@@ -815,19 +901,29 @@ async function createAuditLogEntry(req, res) {
 async function getAgrarianCensus(req, res) {
   try {
     const { state, district, crop } = req.query;
+    if (
+      (state !== undefined && typeof state !== 'string') ||
+      (district !== undefined && typeof district !== 'string') ||
+      (crop !== undefined && typeof crop !== 'string')
+    ) {
+      return res.status(400).json({ success: false, error: 'Census query filters must be strings' });
+    }
+
     let records = desCensusData.districts || [];
 
-    if (state) {
-      records = records.filter(d => d.state.toLowerCase().includes(state.toLowerCase()));
+    if (state && state.trim()) {
+      const sLC = state.trim().toLowerCase();
+      records = records.filter(d => typeof d.state === 'string' && d.state.toLowerCase().includes(sLC));
     }
-    if (district) {
-      records = records.filter(d => d.district.toLowerCase().includes(district.toLowerCase()));
+    if (district && district.trim()) {
+      const dLC = district.trim().toLowerCase();
+      records = records.filter(d => typeof d.district === 'string' && d.district.toLowerCase().includes(dLC));
     }
-    if (crop) {
-      const cLower = crop.toLowerCase();
+    if (crop && crop.trim()) {
+      const cLower = crop.trim().toLowerCase();
       records = records.map(d => ({
         ...d,
-        crops: d.crops.filter(c => c.crop.toLowerCase().includes(cLower))
+        crops: (d.crops || []).filter(c => typeof c.crop === 'string' && c.crop.toLowerCase().includes(cLower))
       })).filter(d => d.crops.length > 0);
     }
 
@@ -878,33 +974,78 @@ async function getOfficerAlertPreferences(req, res) {
   }
 }
 
+function sanitizeSeverities(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const clean = {};
+  for (const key of ['info', 'warning', 'high', 'critical']) {
+    if (typeof raw[key] === 'boolean') clean[key] = raw[key];
+  }
+  return Object.keys(clean).length > 0 ? clean : undefined;
+}
+
 /**
  * PUT /api/officer/alert-preferences
- * Update officer alert delivery preferences (Email, Webhook, in-app per severity)
+ * Update officer alert delivery preferences (whitelisted fields only)
  */
 async function updateOfficerAlertPreferences(req, res) {
   try {
     const officerId = String(req.user?.sub || req.user?._id || 'officer_default');
-    const { email_delivery, webhook_delivery, in_app_delivery } = req.body;
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { email_delivery, webhook_delivery, in_app_delivery } = body;
 
     const updates = {};
-    if (email_delivery) updates.email_delivery = email_delivery;
-    if (webhook_delivery) updates.webhook_delivery = webhook_delivery;
-    if (in_app_delivery) updates.in_app_delivery = in_app_delivery;
+    if (email_delivery && typeof email_delivery === 'object' && !Array.isArray(email_delivery)) {
+      if (typeof email_delivery.enabled === 'boolean') updates['email_delivery.enabled'] = email_delivery.enabled;
+      if (typeof email_delivery.destination_email === 'string') updates['email_delivery.destination_email'] = email_delivery.destination_email.trim().slice(0, 200);
+      const sev = sanitizeSeverities(email_delivery.severities);
+      if (sev) {
+        for (const [k, v] of Object.entries(sev)) updates[`email_delivery.severities.${k}`] = v;
+      }
+    }
+    if (webhook_delivery && typeof webhook_delivery === 'object' && !Array.isArray(webhook_delivery)) {
+      if (typeof webhook_delivery.enabled === 'boolean') updates['webhook_delivery.enabled'] = webhook_delivery.enabled;
+      if (typeof webhook_delivery.webhook_url === 'string') updates['webhook_delivery.webhook_url'] = webhook_delivery.webhook_url.trim().slice(0, 500);
+      if (typeof webhook_delivery.secret_token === 'string') updates['webhook_delivery.secret_token'] = webhook_delivery.secret_token.trim().slice(0, 200);
+      const sev = sanitizeSeverities(webhook_delivery.severities);
+      if (sev) {
+        for (const [k, v] of Object.entries(sev)) updates[`webhook_delivery.severities.${k}`] = v;
+      }
+    }
+    if (in_app_delivery && typeof in_app_delivery === 'object' && !Array.isArray(in_app_delivery)) {
+      if (typeof in_app_delivery.enabled === 'boolean') updates['in_app_delivery.enabled'] = in_app_delivery.enabled;
+      const sev = sanitizeSeverities(in_app_delivery.severities);
+      if (sev) {
+        for (const [k, v] of Object.entries(sev)) updates[`in_app_delivery.severities.${k}`] = v;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No valid alert preference fields provided' });
+    }
 
     if (mongoose.connection.readyState === 1) {
       const updated = await OfficerAlertPreferences.findOneAndUpdate(
         { officer_id: officerId },
-        { $set: updates },
+        { $set: updates, $setOnInsert: { officer_id: officerId, officer_email: req.user?.email || '' } },
         { new: true, upsert: true }
       );
       return res.json({ success: true, preferences: updated });
     }
 
     // In-memory fallback
-    if (email_delivery) inMemoryAlertPreferences.email_delivery = { ...inMemoryAlertPreferences.email_delivery, ...email_delivery };
-    if (webhook_delivery) inMemoryAlertPreferences.webhook_delivery = { ...inMemoryAlertPreferences.webhook_delivery, ...webhook_delivery };
-    if (in_app_delivery) inMemoryAlertPreferences.in_app_delivery = { ...inMemoryAlertPreferences.in_app_delivery, ...in_app_delivery };
+    if (updates['email_delivery.enabled'] !== undefined) inMemoryAlertPreferences.email_delivery.enabled = updates['email_delivery.enabled'];
+    if (updates['email_delivery.destination_email'] !== undefined) inMemoryAlertPreferences.email_delivery.destination_email = updates['email_delivery.destination_email'];
+    if (updates['webhook_delivery.enabled'] !== undefined) inMemoryAlertPreferences.webhook_delivery.enabled = updates['webhook_delivery.enabled'];
+    if (updates['webhook_delivery.webhook_url'] !== undefined) inMemoryAlertPreferences.webhook_delivery.webhook_url = updates['webhook_delivery.webhook_url'];
+    if (updates['webhook_delivery.secret_token'] !== undefined) inMemoryAlertPreferences.webhook_delivery.secret_token = updates['webhook_delivery.secret_token'];
+    if (updates['in_app_delivery.enabled'] !== undefined) inMemoryAlertPreferences.in_app_delivery.enabled = updates['in_app_delivery.enabled'];
+    for (const ch of ['email_delivery', 'webhook_delivery', 'in_app_delivery']) {
+      for (const s of ['info', 'warning', 'high', 'critical']) {
+        if (updates[`${ch}.severities.${s}`] !== undefined) {
+          inMemoryAlertPreferences[ch].severities[s] = updates[`${ch}.severities.${s}`];
+        }
+      }
+    }
 
     res.json({ success: true, preferences: inMemoryAlertPreferences });
   } catch (err) {

@@ -81,7 +81,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
   const farmArea = Number(farm?.area_hectares) || 2.5;
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmName = farm?.farm_name || 'AgriSense Model Field';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, ${location.state || 'India'}` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const stateOrCountry = location?.state || 'India';
+  const cleanCity = rawCity && !rawCity.toLowerCase().includes(stateOrCountry.toLowerCase()) ? `${rawCity}, ${stateOrCountry}` : rawCity;
+  const locationLabel = farm?.location_name || cleanCity || 'Ghaziabad, Uttar Pradesh';
 
   const [activeSegment, setActiveSegment] = useState<'harvest' | 'planning' | 'timeline' | 'alerts'>('harvest');
   const [loading, setLoading] = useState<boolean>(true);
@@ -983,7 +986,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
                   activities.map((act) => (
                     <tr key={act.activity_id} className="hover:bg-white/5 transition-colors">
                       <td className="py-3 px-4 font-medium text-slate-400">
-                        {new Date(act.date).toLocaleDateString()}
+                        {(() => {
+                          const d = act.date ? new Date(act.date) : null;
+                          return d && !isNaN(d.getTime()) ? d.toLocaleDateString() : 'N/A';
+                        })()}
                       </td>
                       <td className="py-3 px-4 font-bold text-white">
                         <Badge variant="slate" size="sm">
@@ -1066,8 +1072,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
 
                 <div className="space-y-3 text-xs">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Select Planned Harvest Date</label>
+                    <label htmlFor="harv-planned-date" className="block text-slate-300 font-semibold mb-1">Select Planned Harvest Date</label>
                     <input
+                      id="harv-planned-date"
+                      name="manualHarvestDate"
                       type="date"
                       value={tempManualDate}
                       onChange={(e) => setTempManualDate(e.target.value)}
@@ -1124,8 +1132,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
 
                 <form onSubmit={handleSaveActivity} className="space-y-3 text-xs">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Activity Type</label>
+                    <label htmlFor="act-type" className="block text-slate-300 font-semibold mb-1">Activity Type</label>
                     <select
+                      id="act-type"
+                      name="activity_type"
                       value={formData.activity_type}
                       onChange={(e) => setFormData({ ...formData, activity_type: e.target.value as ActivityType })}
                       className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl text-white font-semibold focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-none"
@@ -1141,8 +1151,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Date</label>
+                    <label htmlFor="act-date" className="block text-slate-300 font-semibold mb-1">Date</label>
                     <input
+                      id="act-date"
+                      name="date"
                       type="date"
                       value={formData.date}
                       onChange={(e) => setFormData({ ...formData, date: e.target.value })}
@@ -1151,8 +1163,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Details / Quantity</label>
+                    <label htmlFor="act-details" className="block text-slate-300 font-semibold mb-1">Details / Quantity</label>
                     <input
+                      id="act-details"
+                      name="quantity_details"
                       type="text"
                       placeholder="e.g. 50 kg Urea applied / Coragen 150ml spray"
                       value={formData.quantity_details}
@@ -1162,8 +1176,10 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Notes / Observations</label>
+                    <label htmlFor="act-notes" className="block text-slate-300 font-semibold mb-1">Notes / Observations</label>
                     <textarea
+                      id="act-notes"
+                      name="notes"
                       rows={2}
                       placeholder="e.g. Pre-harvest irrigation dry-down"
                       value={formData.notes}

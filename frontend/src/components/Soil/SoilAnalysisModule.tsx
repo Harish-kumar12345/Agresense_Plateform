@@ -65,19 +65,21 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
   const farmId = farm?.farm_id || 'default_farm';
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmTitle = farm?.farm_name || 'Green Valley Rice Farm';
-  const locationLabel = farm?.location_name || (location ? `${location.city}, ${location.country}` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const cleanLoc = rawCity && !rawCity.toLowerCase().includes('india') ? `${rawCity}, ${location?.country || 'India'}` : rawCity;
+  const locationLabel = farm?.location_name || cleanLoc || 'Ghaziabad, Uttar Pradesh';
 
   const [analysis, setAnalysis] = useState<ComprehensiveSoilAnalysis | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [showEditForm, setShowEditForm] = useState<boolean>(false);
 
-  const [inputN, setInputN] = useState<number>(70);
-  const [inputP, setInputP] = useState<number>(50);
-  const [inputK, setInputK] = useState<number>(80);
-  const [inputPh, setInputPh] = useState<number>(6.5);
+  const [inputN, setInputN] = useState<number>(190);
+  const [inputP, setInputP] = useState<number>(25);
+  const [inputK, setInputK] = useState<number>(215);
+  const [inputPh, setInputPh] = useState<number>(6.8);
   const [inputMoisture, setInputMoisture] = useState<number>(35);
-  const [inputOrganic, setInputOrganic] = useState<number>(1.8);
+  const [inputOrganic, setInputOrganic] = useState<number>(0.65);
   const [inputSoilType, setInputSoilType] = useState<string>('Clay Loam');
   const [saveSuccess, setSaveSuccess] = useState<string>('');
 
@@ -335,37 +337,53 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
               <form onSubmit={handleSaveLabTest} className="space-y-4">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
-                    <label className="block text-white mb-1 font-semibold">Nitrogen (N kg/ha)</label>
+                    <label htmlFor="soil-n-input" className="block text-white mb-1 font-semibold">Nitrogen (N kg/ha)</label>
                     <input
+                      id="soil-n-input"
+                      name="nitrogen"
                       type="number"
+                      min={0}
+                      max={1000}
                       value={inputN}
                       onChange={(e) => setInputN(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-[#070D0A] border border-emerald-900/60 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-white mb-1 font-semibold">Phosphorus (P kg/ha)</label>
+                    <label htmlFor="soil-p-input" className="block text-white mb-1 font-semibold">Phosphorus (P kg/ha)</label>
                     <input
+                      id="soil-p-input"
+                      name="phosphorus"
                       type="number"
+                      min={0}
+                      max={500}
                       value={inputP}
                       onChange={(e) => setInputP(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-[#070D0A] border border-emerald-900/60 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-white mb-1 font-semibold">Potassium (K kg/ha)</label>
+                    <label htmlFor="soil-k-input" className="block text-white mb-1 font-semibold">Potassium (K kg/ha)</label>
                     <input
+                      id="soil-k-input"
+                      name="potassium"
                       type="number"
+                      min={0}
+                      max={1000}
                       value={inputK}
                       onChange={(e) => setInputK(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-[#070D0A] border border-emerald-900/60 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block text-white mb-1 font-semibold">pH Level</label>
+                    <label htmlFor="soil-ph-input" className="block text-white mb-1 font-semibold">pH Level</label>
                     <input
+                      id="soil-ph-input"
+                      name="ph"
                       type="number"
                       step="0.1"
+                      min={0}
+                      max={14}
                       value={inputPh}
                       onChange={(e) => setInputPh(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-[#070D0A] border border-emerald-900/60 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"

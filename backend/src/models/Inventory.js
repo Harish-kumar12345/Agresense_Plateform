@@ -4,7 +4,7 @@ const inventorySchema = new mongoose.Schema({
   userId: {
     type: String,
     index: true,
-    default: 'default_farmer'
+    default: null
   },
   farmId: {
     type: String,
@@ -44,7 +44,26 @@ const inventorySchema = new mongoose.Schema({
   },
   cost: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
+  },
+  min_threshold: {
+    type: Number,
+    min: 0
+  },
+  batch_number: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  supplier: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  cost_per_unit: {
+    type: Number,
+    min: 0
   },
   notes: {
     type: String,

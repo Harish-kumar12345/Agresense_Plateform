@@ -131,8 +131,12 @@ const fetchWeatherData = async (
     let country = locationProp?.country && locationProp.country !== 'Unknown' ? locationProp.country : 'India';
 
     if (!city) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
       try {
-        const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`);
+        const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`, {
+          signal: controller.signal
+        });
         if (geoRes.ok) {
           const geoData = await geoRes.json();
           if (geoData && geoData.address) {
@@ -140,7 +144,9 @@ const fetchWeatherData = async (
             country = geoData.address.country || country;
           }
         }
-      } catch (e) {}
+      } catch (e) {} finally {
+        clearTimeout(timer);
+      }
     }
 
     if (!city || city === 'Unknown Location') {
@@ -231,10 +237,10 @@ const fetchSoilData = async (lat: number, lon: number): Promise<SoilData> => {
       ph: 6.8,
       moisture: 39,
       temperature: 24,
-      nitrogen: 78,
-      phosphorus: 54,
-      potassium: 82,
-      organic_matter: 2.2,
+      nitrogen: 190,
+      phosphorus: 25,
+      potassium: 215,
+      organic_matter: 0.65,
       salinity: 0.4,
       type: 'Clay Loam',
       drainage: 'Well-drained'
@@ -265,11 +271,15 @@ const fetchLandData = async (
   let aspect = 'Flat';
 
   // 1. Sample 5-point DEM stencil from Open-Meteo Elevation API to compute live elevation, slope & aspect
+  const elevController = new AbortController();
+  const elevTimer = setTimeout(() => elevController.abort(), 5000);
   try {
     const delta = 0.001; // ~111 m spacing
     const lats = [lat, lat + delta, lat - delta, lat, lat].map(v => v.toFixed(5)).join(',');
     const lons = [lon, lon, lon, lon + delta, lon - delta].map(v => v.toFixed(5)).join(',');
-    const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`);
+    const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`, {
+      signal: elevController.signal
+    });
     if (res.ok) {
       const data = await res.json();
       const elevs = data?.elevation;
@@ -295,6 +305,8 @@ const fetchLandData = async (
     }
   } catch (e) {
     // Fallback if Open-Meteo elevation API is unreachable
+  } finally {
+    clearTimeout(elevTimer);
   }
 
   // 2. Query OpenStreetMap Overpass API for nearest waterway / water body within 5 km

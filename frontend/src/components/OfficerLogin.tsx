@@ -17,9 +17,11 @@ export const OfficerLogin = ({ onToken }: { onToken: (t: string) => void }) => {
     }
     setSubmitting(true);
     try {
-      console.log('Attempting officer login with:', { email, backendUrl });
-      const { data } = await axios.post(`${backendUrl}/api/officer/validate`, { email, password });
-      console.log('Login successful, received token:', data.token);
+      const cleanEmail = email.trim().toLowerCase();
+      const { data } = await axios.post(`${backendUrl}/api/officer/validate`, { email: cleanEmail, password }, { timeout: 8000 });
+      try {
+        localStorage.setItem('agrisense_token', data.token);
+      } catch {}
       onToken(data.token);
     } catch (e) {
       console.error('Login error:', e);
@@ -47,15 +49,19 @@ export const OfficerLogin = ({ onToken }: { onToken: (t: string) => void }) => {
 
       <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+          <label htmlFor="officer-email" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
             Officer Email Address
           </label>
           <div className="relative flex items-center">
             <Mail className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
-            <input 
-              className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all" 
-              placeholder="officer@agrisense.gov.in" 
-              value={email} 
+            <input
+              id="officer-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
+              placeholder="officer@agrisense.gov.in"
+              value={email}
               onChange={(e) => setEmail(e.target.value)}
               disabled={submitting}
             />
@@ -63,16 +69,19 @@ export const OfficerLogin = ({ onToken }: { onToken: (t: string) => void }) => {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+          <label htmlFor="officer-password" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
             Secure Password
           </label>
           <div className="relative flex items-center">
             <Lock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
-            <input 
-              className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all" 
-              type="password" 
-              placeholder="••••••••••••" 
-              value={password} 
+            <input
+              id="officer-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              className="w-full pl-10 pr-4 py-3 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
+              placeholder="••••••••••••"
+              value={password}
               onChange={(e) => setPassword(e.target.value)}
               disabled={submitting}
             />

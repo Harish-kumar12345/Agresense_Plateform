@@ -395,9 +395,9 @@ SOIL CONDITIONS:
 - pH Level: ${soil.ph}
 - Moisture Content: ${soil.moisture}%
 - Temperature: ${soil.temperature}°C
-- Nitrogen (N): ${soil.nitrogen}%
-- Phosphorus (P): ${soil.phosphorus}%
-- Potassium (K): ${soil.potassium}%
+- Nitrogen (N): ${soil.nitrogen} kg/ha
+- Phosphorus (P): ${soil.phosphorus} kg/ha
+- Potassium (K): ${soil.potassium} kg/ha
 - Organic Matter: ${soil.organic_matter}%
 - Salinity: ${soil.salinity}
 - Drainage: ${soil.drainage}
@@ -1426,12 +1426,12 @@ Provide ONE priority action and ONE monitoring advice. Keep it concise and actio
                         <div className="w-3 h-3 bg-blue-500 rounded-full"></div>
                         {t('soil.nitrogen')}
                       </span>
-                      <span className="font-semibold">{soilData?.nitrogen || '--'}%</span>
+                      <span className="font-semibold">{soilData?.nitrogen || '--'} kg/ha</span>
                     </div>
                     <div className="w-full bg-slate-200 rounded-full h-3 mb-2">
                       <div 
                         className="bg-blue-500 h-3 rounded-full transition-all duration-300"
-                        style={{ width: `${Math.min((soilData?.nitrogen || 0), 100)}%` }}
+                        style={{ width: `${Math.min(Math.round(((soilData?.nitrogen || 0) / 560) * 100), 100)}%` }}
                       ></div>
                     </div>
                     <div className="text-xs text-slate-500">{t('soil.nitrogen_desc')}</div>

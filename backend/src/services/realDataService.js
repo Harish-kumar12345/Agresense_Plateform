@@ -69,16 +69,16 @@ const soilDistrictAverages = require('../data/soilDistrictAverages.json');
 function getDistrictSoilFallback(lat, lon, state, district) {
   // 1. Flexible Case-Insensitive State Matching
   let matchedState = null;
-  if (state) {
-    const sLower = String(state).toLowerCase().trim();
+  if (typeof state === 'string' && state.trim()) {
+    const sLower = state.toLowerCase().trim();
     matchedState = Object.keys(soilDistrictAverages).find(
       s => s.toLowerCase() === sLower || s.toLowerCase().includes(sLower) || sLower.includes(s.toLowerCase())
     );
   }
 
   // 2. District Matching within matched state
-  if (matchedState && district) {
-    const dLower = String(district).toLowerCase().trim();
+  if (matchedState && typeof district === 'string' && district.trim()) {
+    const dLower = district.toLowerCase().trim();
     const stateObj = soilDistrictAverages[matchedState];
     const matchedDist = Object.keys(stateObj).find(
       d => d.toLowerCase() === dLower || d.toLowerCase().includes(dLower) || dLower.includes(d.toLowerCase())
@@ -176,10 +176,13 @@ async function fetchSoilData(lat, lon, state, district) {
  */
 async function calculateRealGDD(lat, lon, sowingDate, cropName) {
   try {
-    const cropLower = (cropName || 'rice').toLowerCase().replace(/[^a-z]/g, '');
+    const cropLower = (typeof cropName === 'string' ? cropName : 'rice').toLowerCase().replace(/[^a-z]/g, '');
     const baseTemp = GDD_BASE_TEMPS[cropLower] || 10;
 
     const sowing = new Date(sowingDate);
+    if (isNaN(sowing.getTime())) {
+      return { gdd: 0, days_since_sowing: 0, base_temp: baseTemp, source: 'Invalid sowing date' };
+    }
     const today = new Date();
     
     // Clamp to reasonable range (max 365 days back)

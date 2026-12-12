@@ -336,7 +336,7 @@ ${fc.rainfall_mm ? `🌧️ Rainfall: ${fc.rainfall_mm} mm` : '🌧️ Rainfall:
 ${fc.humidity ? `💧 Humidity: ${fc.humidity}%` : ''}
 ${fc.soil_moisture ? `🌱 Soil Moisture: ${fc.soil_moisture}%` : ''}
 ${fc.ph ? `🧪 Soil pH: ${fc.ph}` : ''}
-${fc.nitrogen || fc.phosphorus || fc.potassium ? `📊 NPK: N-${fc.nitrogen || '?'}%, P-${fc.phosphorus || '?'}%, K-${fc.potassium || '?'}%` : ''}
+${fc.nitrogen || fc.phosphorus || fc.potassium ? `📊 Soil NPK (ICAR kg/ha): N-${fc.nitrogen ?? '?'} kg/ha, P-${fc.phosphorus ?? '?'} kg/ha, K-${fc.potassium ?? '?'} kg/ha` : ''}
 ${fc.current_gdd ? `🔥 GDD: ${fc.current_gdd} Degree Days` : ''}
 ${fc.predicted_yield_tha ? `📈 Predicted Yield: ${fc.predicted_yield_tha} tons/ha` : ''}
 ${fc.disease_risk ? `🐛 Disease Risk: ${fc.disease_risk}` : ''}

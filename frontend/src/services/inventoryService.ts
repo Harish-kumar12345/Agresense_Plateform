@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { API_ORIGIN } from './apiClient';
+import { API_ORIGIN, getAuthHeaders, hasAuthToken } from './apiClient';
 
 export type InventoryItem = {
   _id: string;
@@ -31,13 +31,6 @@ export type ApplicationLog = {
 };
 
 const API_BASE = API_ORIGIN;
-
-// Helper: get auth headers if a token exists
-function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('agrisense_token');
-  if (!token) return {};
-  return { Authorization: `Bearer ${token}` };
-}
 
 const INITIAL_LOCAL_ITEMS: InventoryItem[] = [
   {
@@ -159,8 +152,7 @@ export const inventoryService = {
   },
 
   async getInventory(category?: 'Fertilizer' | 'Pesticide', status?: string, search?: string): Promise<InventoryItem[]> {
-    const token = localStorage.getItem('agrisense_token');
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const params: Record<string, string> = {};
         if (category) params.category = category;
@@ -191,9 +183,8 @@ export const inventoryService = {
   async addItem(item: Omit<InventoryItem, '_id' | 'status'>): Promise<InventoryItem> {
     const qty = Number(item.quantity) || 0;
     const status = calcStatus(qty, item.expiry_date);
-    const token = localStorage.getItem('agrisense_token');
 
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const res = await axios.post(`${API_BASE}/api/inventory`, item, {
           headers: getAuthHeaders(),
@@ -222,8 +213,7 @@ export const inventoryService = {
   },
 
   async updateItem(id: string, updateData: Partial<InventoryItem>): Promise<InventoryItem> {
-    const token = localStorage.getItem('agrisense_token');
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const res = await axios.put(`${API_BASE}/api/inventory/${id}`, updateData, {
           headers: getAuthHeaders(),
@@ -256,8 +246,7 @@ export const inventoryService = {
   },
 
   async deleteItem(id: string): Promise<boolean> {
-    const token = localStorage.getItem('agrisense_token');
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const res = await axios.delete(`${API_BASE}/api/inventory/${id}`, {
           headers: getAuthHeaders(),
@@ -286,8 +275,7 @@ export const inventoryService = {
     target_nutrient_or_pest?: string;
     notes?: string;
   }): Promise<{ updatedItem: InventoryItem; log: ApplicationLog }> {
-    const token = localStorage.getItem('agrisense_token');
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const res = await axios.post(`${API_BASE}/api/inventory/apply`, payload, {
           headers: getAuthHeaders(),
@@ -346,8 +334,7 @@ export const inventoryService = {
   },
 
   async getApplicationLogs(): Promise<ApplicationLog[]> {
-    const token = localStorage.getItem('agrisense_token');
-    if (token) {
+    if (hasAuthToken()) {
       try {
         const res = await axios.get(`${API_BASE}/api/inventory/logs`, {
           headers: getAuthHeaders(),

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { API_PREFIX } from './apiClient';
+import { API_PREFIX, getAuthHeaders, hasAuthToken } from './apiClient';
 import {
   lookupCropDuration,
   getPhenologicalStage,
@@ -127,13 +127,6 @@ export type LiveHarvestPlan = {
 const API_BASE = API_PREFIX;
 const STORAGE_ACTIVITIES_KEY = 'agrisense_farm_activities';
 const STORAGE_HARVEST_KEY = 'agrisense_harvest_records';
-
-// Helper: get auth headers if a token exists
-function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('agrisense_token');
-  if (!token) return {};
-  return { Authorization: `Bearer ${token}` };
-}
 
 // Baseline maturity GDD & duration guidelines per crop (FAO-56 & ICAR Standards)
 export const CROP_HARVEST_SPECS: Record<string, {
@@ -520,21 +513,23 @@ export const CROP_HARVEST_SPECS: Record<string, {
 export const farmActivityService = {
   // GET all farm activities
   async getActivities(farmId?: string, crop?: string): Promise<FarmActivity[]> {
-    try {
-      const response = await axios.get(`${API_BASE}/farm-activities`, {
-        params: { farm_id: farmId, crop },
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (response.data && response.data.success && Array.isArray(response.data.data)) {
-        localStorage.setItem(STORAGE_ACTIVITIES_KEY, JSON.stringify(response.data.data));
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.get(`${API_BASE}/farm-activities`, {
+          params: { farm_id: farmId, crop },
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (response.data && response.data.success && Array.isArray(response.data.data)) {
+          localStorage.setItem(STORAGE_ACTIVITIES_KEY, JSON.stringify(response.data.data));
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Backend API unavailable, loading activities from local storage:', error);
       }
-    } catch (error) {
-      console.warn('Backend API unavailable, loading activities from local storage:', error);
     }
 
-    // Local storage fallback
+    // Local storage fallback (Guest / Offline)
     const cached = localStorage.getItem(STORAGE_ACTIVITIES_KEY);
     if (cached) {
       try {
@@ -559,19 +554,21 @@ export const farmActivityService = {
       createdAt: new Date().toISOString()
     };
 
-    try {
-      const response = await axios.post(`${API_BASE}/farm-activities`, newAct, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (response.data && response.data.success && response.data.data) {
-        const existing = await this.getActivities(activity.farm_id);
-        const updated = [response.data.data, ...existing.filter(a => a.activity_id !== response.data.data.activity_id)];
-        localStorage.setItem(STORAGE_ACTIVITIES_KEY, JSON.stringify(updated));
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.post(`${API_BASE}/farm-activities`, newAct, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (response.data && response.data.success && response.data.data) {
+          const existing = await this.getActivities(activity.farm_id);
+          const updated = [response.data.data, ...existing.filter(a => a.activity_id !== response.data.data.activity_id)];
+          localStorage.setItem(STORAGE_ACTIVITIES_KEY, JSON.stringify(updated));
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Backend API unreachable, saving activity locally:', error);
       }
-    } catch (error) {
-      console.warn('Backend API unreachable, saving activity locally:', error);
     }
 
     const cached = localStorage.getItem(STORAGE_ACTIVITIES_KEY);
@@ -586,16 +583,18 @@ export const farmActivityService = {
 
   // PUT Update activity
   async updateActivity(activityId: string, payload: Partial<FarmActivity>): Promise<FarmActivity> {
-    try {
-      const response = await axios.put(`${API_BASE}/farm-activities/${activityId}`, payload, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (response.data && response.data.success && response.data.data) {
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.put(`${API_BASE}/farm-activities/${activityId}`, payload, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (response.data && response.data.success && response.data.data) {
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Backend API update error, updating local storage:', error);
       }
-    } catch (error) {
-      console.warn('Backend API update error, updating local storage:', error);
     }
 
     const cached = localStorage.getItem(STORAGE_ACTIVITIES_KEY);
@@ -614,13 +613,15 @@ export const farmActivityService = {
 
   // DELETE Activity
   async deleteActivity(activityId: string): Promise<boolean> {
-    try {
-      await axios.delete(`${API_BASE}/farm-activities/${activityId}`, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-    } catch (error) {
-      console.warn('Backend API delete error, removing from local storage:', error);
+    if (hasAuthToken()) {
+      try {
+        await axios.delete(`${API_BASE}/farm-activities/${activityId}`, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+      } catch (error) {
+        console.warn('Backend API delete error, removing from local storage:', error);
+      }
     }
 
     const cached = localStorage.getItem(STORAGE_ACTIVITIES_KEY);
@@ -634,7 +635,7 @@ export const farmActivityService = {
     return true;
   },
 
-  // GET Live Harvest Plan from Backend Live Engine (or local dynamic fallback)
+  // GET Live Harvest Plan from Backend Live Engine (or local dynamic fallback for Guests)
   async getLiveHarvestPlan(params: {
     farm_id?: string;
     farm_name?: string;
@@ -648,31 +649,38 @@ export const farmActivityService = {
     manual_harvest_date?: string;
     activities?: FarmActivity[];
   }): Promise<LiveHarvestPlan> {
-    try {
-      const response = await axios.post(`${API_BASE}/harvest-management/live-plan`, params, {
-        headers: getAuthHeaders(),
-        timeout: 9000
-      });
-      if (response.data && response.data.success && response.data.data) {
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.post(`${API_BASE}/harvest-management/live-plan`, params, {
+          headers: getAuthHeaders(),
+          timeout: 9000
+        });
+        if (response.data && response.data.success && response.data.data) {
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Live harvest plan endpoint failed, calculating dynamic fallback:', error);
       }
-    } catch (error) {
-      console.warn('Live harvest plan endpoint failed, calculating dynamic fallback:', error);
     }
 
-    // Dynamic local fallback
+    // Dynamic local fallback using local activities when Guest/Offline
     const crop = params.crop || 'Rice';
+    const localActs = params.activities && params.activities.length > 0
+      ? params.activities
+      : await this.getActivities(params.farm_id, crop);
+    const sowingAct = localActs.find(a => a.activity_type === 'Sowing');
+    const resolvedSowingDate = params.sowing_date || sowingAct?.date;
     const durationInfo = lookupCropDuration(crop);
     const fallbackStatus = this.calculateHarvestStatus(
       crop,
-      params.sowing_date,
+      resolvedSowingDate,
       undefined,
       undefined,
       params.area_hectares || 2.5,
       28,
       params.manual_harvest_date,
       undefined,
-      params.activities
+      localActs
     );
 
     const spec = CROP_HARVEST_SPECS[crop] || CROP_HARVEST_SPECS.Rice;
@@ -697,7 +705,7 @@ export const farmActivityService = {
     });
 
     const now = new Date();
-    const sowing = params.sowing_date ? new Date(params.sowing_date) : now;
+    const sowing = resolvedSowingDate ? new Date(resolvedSowingDate) : now;
     const daysElapsed = Math.max(0, Math.floor((now.getTime() - sowing.getTime()) / 86400000));
 
     return {
@@ -742,18 +750,20 @@ export const farmActivityService = {
 
   // GET Harvest records
   async getHarvestRecords(farmId?: string, crop?: string): Promise<HarvestRecord[]> {
-    try {
-      const response = await axios.get(`${API_BASE}/harvest-management`, {
-        params: { farm_id: farmId, crop },
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (response.data && response.data.success && Array.isArray(response.data.data)) {
-        localStorage.setItem(STORAGE_HARVEST_KEY, JSON.stringify(response.data.data));
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.get(`${API_BASE}/harvest-management`, {
+          params: { farm_id: farmId, crop },
+          headers: getAuthHeaders(),
+          timeout: 15000
+        });
+        if (response.data && response.data.success && Array.isArray(response.data.data)) {
+          localStorage.setItem(STORAGE_HARVEST_KEY, JSON.stringify(response.data.data));
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Backend API unavailable, loading harvest records locally:', error);
       }
-    } catch (error) {
-      console.warn('Backend API unavailable, loading harvest records locally:', error);
     }
 
     const cached = localStorage.getItem(STORAGE_HARVEST_KEY);
@@ -767,16 +777,18 @@ export const farmActivityService = {
 
   // POST Save Harvest Record
   async saveHarvestRecord(record: Omit<HarvestRecord, 'harvest_id'> & { harvest_id?: string }): Promise<HarvestRecord> {
-    try {
-      const response = await axios.post(`${API_BASE}/harvest-management`, record, {
-        headers: getAuthHeaders(),
-        timeout: 5000
-      });
-      if (response.data && response.data.success && response.data.data) {
-        return response.data.data;
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.post(`${API_BASE}/harvest-management`, record, {
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (response.data && response.data.success && response.data.data) {
+          return response.data.data;
+        }
+      } catch (error) {
+        console.warn('Backend API harvest record save error, caching locally:', error);
       }
-    } catch (error) {
-      console.warn('Backend API harvest record save error, caching locally:', error);
     }
 
     const harvestId = record.harvest_id || 'harv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
@@ -803,15 +815,18 @@ export const farmActivityService = {
 
   // GET Alerts
   async getAlerts(farmId?: string, crop?: string, lat?: number, lon?: number): Promise<HarvestAlert[]> {
-    try {
-      const response = await axios.get(`${API_BASE}/harvest-management/alerts`, {
-        params: { farm_id: farmId, crop, latitude: lat, longitude: lon },
-        timeout: 5000
-      });
-      if (response.data && response.data.success && Array.isArray(response.data.data)) {
-        return response.data.data;
-      }
-    } catch (error) {}
+    if (hasAuthToken()) {
+      try {
+        const response = await axios.get(`${API_BASE}/harvest-management/alerts`, {
+          params: { farm_id: farmId, crop, latitude: lat, longitude: lon },
+          headers: getAuthHeaders(),
+          timeout: 5000
+        });
+        if (response.data && response.data.success && Array.isArray(response.data.data)) {
+          return response.data.data;
+        }
+      } catch (error) {}
+    }
 
     const cropKey = crop || 'Rice';
     const spec = CROP_HARVEST_SPECS[cropKey] || CROP_HARVEST_SPECS.Rice;
