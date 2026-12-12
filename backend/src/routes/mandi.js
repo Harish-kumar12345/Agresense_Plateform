@@ -337,24 +337,25 @@ function staticFallback(crop, state, district, farmLat, farmLon) {
 // ─── Main route handler ────────────────────────────────────────────────────────
 router.get('/comparison', async (req, res) => {
   try {
-    const {
-      crop     = 'Rice',
-      state    = '',
-      district = '',
-      lat      = '',
-      lon      = '',
-      limit    = '30',
-      maxKm    = '500',   // backend passes all; frontend radius-filters
-    } = req.query;
+    const strParam = (val, def = '') => (typeof val === 'string' ? val.trim() : def);
+    const crop = strParam(req.query.crop, 'Rice') || 'Rice';
+    const state = strParam(req.query.state, '');
+    const district = strParam(req.query.district, '');
+    const lat = strParam(req.query.lat, '');
+    const lon = strParam(req.query.lon, '');
+    const limit = strParam(req.query.limit, '30');
+    const maxKm = strParam(req.query.maxKm, '500');
 
-    const farmLat  = lat ? parseFloat(lat) : null;
-    const farmLon  = lon ? parseFloat(lon) : null;
-    const limitNum = Math.min(100, parseInt(limit) || 30);
-    const maxKmNum = parseInt(maxKm) || 500;
+    const parsedLat = lat ? parseFloat(lat) : NaN;
+    const parsedLon = lon ? parseFloat(lon) : NaN;
+    const farmLat = Number.isFinite(parsedLat) ? parsedLat : null;
+    const farmLon = Number.isFinite(parsedLon) ? parsedLon : null;
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+    const maxKmNum = Math.max(10, parseInt(maxKm, 10) || 500);
 
     // Cache key includes rounded coords (1° ≈ 111 km — good enough for 6hr cache)
-    const latRound = farmLat ? Math.round(farmLat * 10) / 10 : 'x';
-    const lonRound = farmLon ? Math.round(farmLon * 10) / 10 : 'x';
+    const latRound = farmLat !== null ? Math.round(farmLat * 10) / 10 : 'x';
+    const lonRound = farmLon !== null ? Math.round(farmLon * 10) / 10 : 'x';
     const cacheKey = `${crop.toLowerCase()}|${latRound}|${lonRound}`;
 
     const cached = getCached(cacheKey);

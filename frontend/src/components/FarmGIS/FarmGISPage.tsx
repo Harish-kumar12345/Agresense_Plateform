@@ -93,19 +93,26 @@ export const FarmGISPage: React.FC<FarmGISPageProps> = ({
         setUserGpsLocation(coords);
         setMapCenter(coords);
         
+        const revController = new AbortController();
+        const revTimer = setTimeout(() => revController.abort(), 5000);
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${coords[0]}&lon=${coords[1]}&format=json`);
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${coords[0]}&lon=${coords[1]}&format=json`, {
+            signal: revController.signal
+          });
           const data = await res.json();
           if (data && data.address) {
             const city = data.address.city || data.address.town || data.address.village || data.address.county || 'Detected Location';
             const state = data.address.state || '';
             const country = data.address.country || 'India';
-            setLocationName(`${city}${state ? ', ' + state : ''}, ${country}`);
+            const baseLoc = `${city}${state ? ', ' + state : ''}`;
+            setLocationName(baseLoc.toLowerCase().includes(country.toLowerCase()) ? baseLoc : `${baseLoc}, ${country}`);
           } else {
             setLocationName(`Lat: ${coords[0].toFixed(4)}, Lon: ${coords[1].toFixed(4)}`);
           }
         } catch (e) {
           setLocationName(`Lat: ${coords[0].toFixed(4)}, Lon: ${coords[1].toFixed(4)}`);
+        } finally {
+          clearTimeout(revTimer);
         }
       },
       (err) => {
@@ -123,8 +130,12 @@ export const FarmGISPage: React.FC<FarmGISPageProps> = ({
     setIsSearching(true);
     setLocationError('');
 
+    const searchController = new AbortController();
+    const searchTimer = setTimeout(() => searchController.abort(), 5000);
     try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&limit=1`);
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&limit=1`, {
+        signal: searchController.signal
+      });
       const data = await res.json();
       if (data && data.length > 0) {
         const item = data[0];
@@ -137,6 +148,7 @@ export const FarmGISPage: React.FC<FarmGISPageProps> = ({
     } catch (err) {
       setLocationError('Search service temporary error. Please enter coordinates manually.');
     } finally {
+      clearTimeout(searchTimer);
       setIsSearching(false);
     }
   };

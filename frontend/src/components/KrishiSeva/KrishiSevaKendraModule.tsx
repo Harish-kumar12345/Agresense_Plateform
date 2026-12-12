@@ -18,6 +18,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { AnimatedCounter } from '../Common/AnimatedCounter';
 import { colors, motionPresets } from '../../styles/design-tokens';
+import { API_URL as API_BASE } from '../../services/apiClient';
 
 // Custom Leaflet pins for user farm and centers
 const farmIcon = L.divIcon({
@@ -92,7 +93,9 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
   const safeLon = isNaN(Number(rawLon)) || Number(rawLon) === 0 ? 76.3125 : Number(rawLon);
 
   const farmName = farm?.farm_name || 'My Farm Plot';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'AgriSense Region');
+  const rawCity = location?.city || '';
+  const locationLabel = farm?.location_name
+    || (rawCity ? (rawCity.toLowerCase().includes('india') ? rawCity : `${rawCity}, India`) : 'AgriSense Region');
 
   // Filter & Search State
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -107,9 +110,12 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
   const loadCenters = async () => {
     setLoading(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
     try {
-      const { API_URL: API_BASE } = await import('../../services/apiClient');
-      const res = await fetch(`${API_BASE}/krishi-seva-kendra?latitude=${safeLat}&longitude=${safeLon}&category=${selectedCategory}&search=${encodeURIComponent(searchQuery)}`);
+      const res = await fetch(`${API_BASE}/krishi-seva-kendra?latitude=${safeLat}&longitude=${safeLon}&category=${selectedCategory}&search=${encodeURIComponent(searchQuery)}`, {
+        signal: controller.signal
+      });
 
       if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
       const data = await res.json();
@@ -127,6 +133,7 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
       // Fallback centers calculation
       setCenters(getFallbackCenters(safeLat, safeLon, selectedCategory, searchQuery));
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   };
@@ -219,7 +226,10 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
               </span>
               <span className="text-slate-700">•</span>
               <Badge variant="emerald" size="sm">
-                <AnimatedCounter value={centers.length} suffix=" Centers Found Nearby" />
+                <AnimatedCounter
+                  value={centers.length}
+                  suffix={centers.length === 1 ? ' Center Found Nearby' : ' Centers Found Nearby'}
+                />
               </Badge>
             </div>
           </div>

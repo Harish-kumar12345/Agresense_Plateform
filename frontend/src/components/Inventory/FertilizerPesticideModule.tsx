@@ -63,7 +63,9 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
   const farmArea = farm?.area_hectares || 2.5;
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmTitle = farm?.farm_name || 'Green Valley Rice Farm';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const cleanCity = rawCity && !rawCity.toLowerCase().includes('india') ? `${rawCity}, India` : rawCity;
+  const locationLabel = farm?.location_name || cleanCity || 'Ghaziabad, Uttar Pradesh';
 
   const [activeTab, setActiveTab] = useState<'inventory' | 'logs' | 'alerts'>('inventory');
   const [categoryFilter, setCategoryFilter] = useState<'All' | 'Fertilizer' | 'Pesticide'>('All');
@@ -215,8 +217,9 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
 
   const getItemStatusBadge = (status: string) => {
     switch (status) {
+      case 'Available':
       case 'In Stock':
-        return <Badge variant="emerald" size="sm">In Stock</Badge>;
+        return <Badge variant="emerald" size="sm">{status}</Badge>;
       case 'Low Stock':
         return <Badge variant="amber" size="sm">Low Stock</Badge>;
       case 'Out of Stock':
@@ -677,7 +680,11 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
                   logs.map(log => (
                     <tr key={log._id} className="hover:bg-white/5 transition-colors">
                       <td className="py-3.5 px-4 font-medium text-slate-400">
-                        {new Date(log.applied_date).toLocaleDateString()}
+                        {(() => {
+                          const raw = log.date || (log as any).applied_date || (log as any).createdAt;
+                          const d = raw ? new Date(raw) : new Date();
+                          return isNaN(d.getTime()) ? 'N/A' : d.toLocaleDateString();
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 font-bold text-white">
                         {log.product_name}
@@ -766,8 +773,10 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
 
                 <form onSubmit={handleSaveItem} className="space-y-3">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Product Name</label>
+                    <label htmlFor="inv-product-name" className="block text-slate-300 font-semibold mb-1">Product Name</label>
                     <input
+                      id="inv-product-name"
+                      name="name"
                       type="text"
                       required
                       value={formData.name}
@@ -778,8 +787,10 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Category</label>
+                      <label htmlFor="inv-category" className="block text-slate-300 font-semibold mb-1">Category</label>
                       <select
+                        id="inv-category"
+                        name="category"
                         value={formData.category}
                         onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
                         className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl font-semibold text-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
@@ -790,15 +801,20 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Quantity & Unit</label>
+                      <label htmlFor="inv-quantity" className="block text-slate-300 font-semibold mb-1">Quantity & Unit</label>
                       <div className="flex gap-1.5">
                         <input
+                          id="inv-quantity"
+                          name="quantity"
                           type="number"
                           value={formData.quantity}
                           onChange={(e) => setFormData({ ...formData, quantity: Number(e.target.value) })}
                           className="w-2/3 px-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl font-semibold text-white focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                         />
                         <input
+                          id="inv-unit"
+                          name="unit"
+                          aria-label="Unit"
                           type="text"
                           value={formData.unit}
                           onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
@@ -856,10 +872,12 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
 
                 <form onSubmit={handleRecordApplication} className="space-y-3">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">
+                    <label htmlFor="apply-qty" className="block text-slate-300 font-semibold mb-1">
                       Quantity Used ({selectedProductForApply.unit})
                     </label>
                     <input
+                      id="apply-qty"
+                      name="quantity_used"
                       type="number"
                       step="0.1"
                       max={selectedProductForApply.quantity}
@@ -870,8 +888,10 @@ export const FertilizerPesticideModule: React.FC<FertilizerPesticideModuleProps>
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Target Purpose</label>
+                    <label htmlFor="apply-purpose" className="block text-slate-300 font-semibold mb-1">Target Purpose</label>
                     <input
+                      id="apply-purpose"
+                      name="target_nutrient_or_pest"
                       type="text"
                       value={applyData.target_nutrient_or_pest}
                       onChange={(e) => setApplyData({ ...applyData, target_nutrient_or_pest: e.target.value })}

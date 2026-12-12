@@ -33,7 +33,10 @@ import { DiseaseRiskModule } from './Disease/DiseaseRiskModule';
 import { YieldPredictionModule } from './Yield/YieldPredictionModule';
 import { FertilizerPesticideModule } from './Inventory/FertilizerPesticideModule';
 import { weatherService } from '../services/weatherService';
+import { API_PREFIX } from '../services/apiClient';
 import { soilService } from '../services/soilService';
+import { yieldService } from '../services/yieldService';
+import { diseaseRiskService } from '../services/diseaseRiskService';
 import { FarmData } from '../services/farmService';
 import { InsightCard } from './ui/InsightCard';
 import { Badge } from './ui/Badge';
@@ -129,8 +132,12 @@ const fetchWeatherData = async (
     let country = locationProp?.country && locationProp.country !== 'Unknown' ? locationProp.country : 'India';
 
     if (!city) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
       try {
-        const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`);
+        const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`, {
+          signal: controller.signal
+        });
         if (geoRes.ok) {
           const geoData = await geoRes.json();
           if (geoData && geoData.address) {
@@ -138,7 +145,9 @@ const fetchWeatherData = async (
             country = geoData.address.country || country;
           }
         }
-      } catch (e) {}
+      } catch (e) {} finally {
+        clearTimeout(timer);
+      }
     }
 
     if (!city || city === 'Unknown Location') {
@@ -229,10 +238,10 @@ const fetchSoilData = async (lat: number, lon: number): Promise<SoilData> => {
       ph: 6.8,
       moisture: 39,
       temperature: 24,
-      nitrogen: 78,
-      phosphorus: 54,
-      potassium: 82,
-      organic_matter: 2.2,
+      nitrogen: 190,
+      phosphorus: 25,
+      potassium: 215,
+      organic_matter: 0.65,
       salinity: 0.4,
       type: 'Clay Loam',
       drainage: 'Well-drained'
@@ -263,11 +272,15 @@ const fetchLandData = async (
   let aspect = 'Flat';
 
   // 1. Sample 5-point DEM stencil from Open-Meteo Elevation API to compute live elevation, slope & aspect
+  const elevController = new AbortController();
+  const elevTimer = setTimeout(() => elevController.abort(), 5000);
   try {
     const delta = 0.001; // ~111 m spacing
     const lats = [lat, lat + delta, lat - delta, lat, lat].map(v => v.toFixed(5)).join(',');
     const lons = [lon, lon, lon, lon + delta, lon - delta].map(v => v.toFixed(5)).join(',');
-    const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`);
+    const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`, {
+      signal: elevController.signal
+    });
     if (res.ok) {
       const data = await res.json();
       const elevs = data?.elevation;
@@ -293,41 +306,30 @@ const fetchLandData = async (
     }
   } catch (e) {
     // Fallback if Open-Meteo elevation API is unreachable
+  } finally {
+    clearTimeout(elevTimer);
   }
 
-  // 2. Query OpenStreetMap Overpass API for nearest waterway / water body within 5 km
+  // 2. Query backend proxy for nearest waterway / water body within 5 km (cached & resilient)
   let nearestWaterSource = 1.5;
   let irrigationAccess = Boolean(farmDetails?.irrigation_type && farmDetails.irrigation_type !== 'Rainfed');
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const overpassQuery = `[out:json][timeout:3];(way["waterway"~"river|canal|stream|drain"](around:5000,${lat},${lon});way["natural"="water"](around:5000,${lat},${lon}););out center 5;`;
-    const osmRes = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: controller.signal
-    });
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const osmRes = await fetch(
+      `${API_PREFIX}/land/water-proximity?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+      { signal: controller.signal }
+    );
     clearTimeout(timer);
     if (osmRes.ok) {
       const osmData = await osmRes.json();
-      const elements = Array.isArray(osmData?.elements) ? osmData.elements : [];
-      let minDist = Infinity;
-      for (const el of elements) {
-        const cLat = el.center?.lat ?? el.lat;
-        const cLon = el.center?.lon ?? el.lon;
-        if (typeof cLat === 'number' && typeof cLon === 'number') {
-          const d = haversineKm(lat, lon, cLat, cLon);
-          if (d < minDist) minDist = d;
-        }
-      }
-      if (Number.isFinite(minDist)) {
-        nearestWaterSource = Math.round(minDist * 10) / 10;
+      if (typeof osmData?.nearestWaterKm === 'number' && Number.isFinite(osmData.nearestWaterKm)) {
+        nearestWaterSource = Math.round(osmData.nearestWaterKm * 10) / 10;
         if (nearestWaterSource <= 2.5) irrigationAccess = true;
       }
     }
   } catch (e) {
-    // Fallback if Overpass API times out or is rate-limited
+    // Fallback if backend proxy is temporarily unreachable
   }
 
   // 3. Derive erosion, flood, and drought risk from live terrain, weather, and soil telemetry
@@ -377,9 +379,18 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
   const [soilData, setSoilData] = useState<SoilData | null>(null);
   const [landData, setLandData] = useState<LandData | null>(null);
+  const [overviewYieldTha, setOverviewYieldTha] = useState<number>(0);
+  const [overviewRisk, setOverviewRisk] = useState<{ score: number; level: string }>({ score: 0, level: 'Low' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
+
+  const rawCity = location.city || 'Ghaziabad';
+  const rawCountry = location.country || 'India';
+  const displayLocation = rawCity.toLowerCase().includes(rawCountry.toLowerCase())
+    ? rawCity
+    : `${rawCity}, ${rawCountry}`;
+  const areaHa = farmDetails?.area_hectares || 2.5;
 
   useEffect(() => {
     const fetchAllData = async () => {
@@ -391,11 +402,41 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
           fetchWeatherData(location.latitude, location.longitude, location, crop),
           fetchSoilData(location.latitude, location.longitude)
         ]);
-        const land = await fetchLandData(location.latitude, location.longitude, weather, soil, farmDetails);
+        const [land, yieldRes, diseaseRes] = await Promise.all([
+          fetchLandData(location.latitude, location.longitude, weather, soil, farmDetails),
+          yieldService.predictYieldAuto({
+            crop,
+            farm_area_ha: areaHa,
+            latitude: location.latitude,
+            longitude: location.longitude
+          }).catch(() => null),
+          diseaseRiskService.predictDiseaseRisk({
+            crop,
+            latitude: location.latitude,
+            longitude: location.longitude,
+            weatherData: {
+              temperature_c: weather.current.temperature_c,
+              relative_humidity: weather.current.relative_humidity
+            },
+            soilData: {
+              moisture: soil.moisture,
+              nitrogen: soil.nitrogen
+            }
+          }).catch(() => null)
+        ]);
 
         setWeatherData(weather);
         setSoilData(soil);
         setLandData(land);
+        if (yieldRes?.predictedYieldPerHectare) {
+          setOverviewYieldTha(Number(yieldRes.predictedYieldPerHectare.toFixed(2)));
+        }
+        if (diseaseRes) {
+          setOverviewRisk({
+            score: diseaseRes.overallRiskScore ?? 0,
+            level: diseaseRes.riskLevel || 'Low'
+          });
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to fetch data');
       } finally {
@@ -442,7 +483,7 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
                 </div>
                 <p className="text-xs text-[#D1DED6] flex items-center gap-2 mt-1">
                   <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{location.city || 'Ghaziabad'}, {location.country || 'India'}</span>
+                  <span>{displayLocation}</span>
                   <span className="text-emerald-800">•</span>
                   <span>Crop: <strong className="text-emerald-300">{crop}</strong></span>
                   {farmDetails?.area_hectares && (
@@ -465,7 +506,7 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
         )}
 
         {/* Tab Controls - VerdaAgro Organic Glass Navigation */}
-        <div className="flex items-center gap-1.5 bg-[#0D1612]/90 p-1.5 rounded-2xl w-full overflow-x-auto border border-emerald-900/40 backdrop-blur-xl shadow-xl shadow-black/40">
+        <div className="flex flex-wrap items-center gap-1.5 bg-[#0D1612]/90 p-1.5 rounded-2xl w-full border border-emerald-900/40 backdrop-blur-xl shadow-xl shadow-black/40">
           {[
             { id: 'overview', label: 'Farm Overview', icon: Activity },
             { id: 'soil', label: 'Soil NPK & Health', icon: FlaskConical },
@@ -482,7 +523,7 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 cursor-pointer ${
+              className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
                 activeTab === tab.id
                   ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-950/60 border border-emerald-400/40'
                   : 'text-[#D1DED6] hover:text-white hover:bg-white/5'
@@ -533,17 +574,17 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
                     <span className="text-emerald-800">•</span>
                     <span className="flex items-center gap-1 text-slate-300">
                       <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                      {location.city || 'Ghaziabad'}, {location.country || 'India'}
+                      {displayLocation}
                     </span>
                     <span className="text-emerald-800">•</span>
-                    <span className="text-emerald-300 font-mono text-[11px] font-semibold">Area: {farmDetails?.area_hectares || 2.5} ha</span>
+                    <span className="text-emerald-300 font-mono text-[11px] font-semibold">Area: {areaHa} ha</span>
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
                   <div className="px-4 py-2 rounded-xl bg-[#070D0A]/85 border border-emerald-900/50 text-center shadow-inner">
                     <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider block">Seasonal Output</span>
-                    <span className="text-base font-black text-amber-400 font-display">4.8 t/ha</span>
+                    <span className="text-base font-black text-amber-400 font-display">{overviewYieldTha > 0 ? `${overviewYieldTha} t/ha` : 'Computing...'}</span>
                   </div>
                   <Button variant="hero" size="sm" onClick={() => setActiveTab('yield')}>
                     Run Prediction
@@ -664,23 +705,23 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
                       Yield Expectation Model
                     </span>
                     <Badge variant="harvest" size="sm">
-                      Optimal Output
+                      {overviewYieldTha >= 3.5 ? 'Optimal Output' : 'ML Calibrated'}
                     </Badge>
                   </div>
 
                   <div className="my-3">
                     <div className="text-3xl font-black text-white font-display">
-                      4.8 <span className="text-base text-amber-300/80 font-normal">t/ha</span>
+                      {overviewYieldTha > 0 ? overviewYieldTha : '—'} <span className="text-base text-amber-300/80 font-normal">t/ha</span>
                     </div>
                     <p className="text-xs text-slate-200 mt-1.5 leading-relaxed">
-                      Baseline projected yield calculated for <strong className="text-amber-300">{crop}</strong> on {farmDetails?.area_hectares || 2.5} hectares.
+                      Projected yield calculated for <strong className="text-amber-300">{crop}</strong> on {areaHa} hectares.
                     </p>
                   </div>
 
                   <div className="pt-2 border-t border-amber-950/60 flex items-center justify-between text-xs">
                     <span className="text-slate-300 font-medium">Total Field Harvest:</span>
                     <span className="text-amber-300 font-bold font-mono">
-                      ~{((farmDetails?.area_hectares || 2.5) * 4.8).toFixed(1)} Metric Tonnes
+                      ~{(areaHa * (overviewYieldTha || 0)).toFixed(1)} Metric Tonnes
                     </span>
                   </div>
                 </div>
@@ -695,16 +736,20 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
                       Pathogen Defense Index
                     </span>
                     <Badge variant="rose" size="sm">
-                      Low Risk Profile
+                      {overviewRisk.level} Risk ({overviewRisk.score}%)
                     </Badge>
                   </div>
 
                   <div className="my-3">
                     <div className="text-lg font-bold text-white font-display">
-                      Favorable Canopy Environment
+                      {overviewRisk.score >= 60 ? 'Elevated Pathogen Pressure' : overviewRisk.score >= 35 ? 'Moderate Canopy Watch' : 'Favorable Canopy Environment'}
                     </div>
                     <p className="text-xs text-slate-200 mt-1.5 leading-relaxed">
-                      Relative humidity and canopy transpiration remain below critical fungal incubation limits.
+                      {overviewRisk.score >= 60
+                        ? 'Current canopy humidity and thermal window favor fungal or pest spread. Inspect field plots promptly.'
+                        : overviewRisk.score >= 35
+                        ? 'Moderate atmospheric humidity detected; maintain canopy airflow and scout twice weekly.'
+                        : 'Relative humidity and canopy transpiration remain below critical fungal incubation limits.'}
                     </p>
                   </div>
 
@@ -755,17 +800,60 @@ export default function Dashboard({ location, crop, farmDetails, onBack }: Dashb
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <span className="agri-pill agri-pill-emerald">
-                          Low Risk
+                          {overviewRisk.level} Risk ({overviewRisk.score}%)
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-white font-display text-sm">
-                        4.8 t/ha
+                        {overviewYieldTha > 0 ? `${overviewYieldTha} t/ha` : '—'}
                       </td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </motion.div>
+
+            {/* 4. Land, Terrain & Hydrological Telemetry */}
+            {landData && (
+              <motion.div variants={motionPresets.item} className="agri-bento-card p-6 space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-emerald-950/40">
+                  <div>
+                    <h3 className="text-base font-bold text-white font-display flex items-center gap-2">
+                      <Compass className="w-4 h-4 text-emerald-400" />
+                      Land, Terrain & Hydrological Telemetry
+                    </h3>
+                    <p className="text-xs text-[#D1DED6] mt-0.5">
+                      Live DEM elevation & slope analysis paired with OpenStreetMap hydrological proximity
+                    </p>
+                  </div>
+                  <Badge variant="emerald" size="sm">
+                    {landData.landUse}
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="bg-[#070D0A]/80 border border-emerald-900/40 rounded-xl p-3.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Elevation</span>
+                    <span className="text-lg font-bold text-white font-mono">{landData.elevation} m</span>
+                  </div>
+                  <div className="bg-[#070D0A]/80 border border-emerald-900/40 rounded-xl p-3.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Terrain Slope & Aspect</span>
+                    <span className="text-lg font-bold text-white font-mono">{landData.slope}° • {landData.aspect}</span>
+                  </div>
+                  <div className="bg-[#070D0A]/80 border border-emerald-900/40 rounded-xl p-3.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Nearest Water Source</span>
+                    <span className="text-lg font-bold text-sky-300 font-mono">
+                      {landData.nearestWaterSource} km {landData.irrigationAccess ? '• Irrigated' : '• Rainfed'}
+                    </span>
+                  </div>
+                  <div className="bg-[#070D0A]/80 border border-emerald-900/40 rounded-xl p-3.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Hydrological & Erosion Risks</span>
+                    <span className="text-xs font-semibold text-emerald-300 block mt-1">
+                      Erosion: {landData.soilErosionRisk} • Flood: {landData.floodRisk} • Drought: {landData.droughtRisk}
+                    </span>
+                  </div>
+                </div>
+              </motion.div>
+            )}
 
           </motion.div>
         )}

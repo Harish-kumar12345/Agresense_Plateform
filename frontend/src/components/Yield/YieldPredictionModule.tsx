@@ -58,7 +58,9 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
   const farmArea = farm?.area_hectares || 2.5;
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmTitle = farm?.farm_name || 'Green Valley Rice Farm';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const cleanCity = rawCity && !rawCity.toLowerCase().includes('india') ? `${rawCity}, India` : rawCity;
+  const locationLabel = farm?.location_name || cleanCity || 'Ghaziabad, Uttar Pradesh';
 
   const [prediction, setPrediction] = useState<YieldPredictionResult | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -67,9 +69,9 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
   const [lastFetched, setLastFetched] = useState<string>('');
 
   const [isDetailModalOpen, setIsDetailModalOpen] = useState<boolean>(false);
-  const [simN, setSimN] = useState<number>(70);
+  const [simN, setSimN] = useState<number>(190);
   const [simMoisture, setSimMoisture] = useState<number>(35);
-  const [simPh, setSimPh] = useState<number>(6.5);
+  const [simPh, setSimPh] = useState<number>(6.8);
   const [simulatedYield, setSimulatedYield] = useState<number | null>(null);
 
   // Ref to prevent duplicate calls on mount
@@ -98,9 +100,9 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
       // Populate simulator sliders from the real enriched features
       const features = (result as any).validatedFeatures;
       if (features) {
-        setSimN(Number(features.soil_n) || 70);
-        setSimMoisture(Number(features.soil_moisture_pct) || 35);
-        setSimPh(Number(features.soil_ph) || 6.5);
+        setSimN(Math.round(Number(features.soil_n) || 190));
+        setSimMoisture(Math.round(Number(features.soil_moisture_pct) || 35));
+        setSimPh(Math.round(Number(features.soil_ph || 6.8) * 10) / 10);
       }
 
       // Track data source label
@@ -125,14 +127,15 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
   }, [safeLat, safeLon, farmArea, selectedCrop]);
 
   const handleSliderChange = (nVal: number, moistVal: number, phVal: number) => {
+    const roundedPh = Math.round(phVal * 10) / 10;
     setSimN(nVal);
     setSimMoisture(moistVal);
-    setSimPh(phVal);
+    setSimPh(roundedPh);
 
     if (prediction) {
       const base = prediction.regionalAvg;
-      const nRatio = Math.min(1.25, nVal / 70);
-      const phPen = phVal < 6.0 || phVal > 7.5 ? 0.92 : 1.04;
+      const nRatio = Math.min(1.25, Math.max(0.75, nVal / 190));
+      const phPen = roundedPh < 6.0 || roundedPh > 7.5 ? 0.92 : 1.04;
       const moistMod = moistVal >= 25 && moistVal <= 45 ? 1.05 : 0.95;
 
       const simY = Number((base * nRatio * phPen * moistMod).toFixed(2));
@@ -176,7 +179,7 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
               </h1>
               {prediction && (
                 <Badge variant="harvest" size="md">
-                  {prediction.confidenceLevel} Confidence ({prediction.confidenceScore}%)
+                  {prediction.confidenceLevel || (prediction.confidenceScore >= 85 ? 'High' : 'Moderate')} Confidence ({prediction.confidenceScore}%)
                 </Badge>
               )}
               <Badge variant="emerald" size="md">
@@ -282,7 +285,9 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 relative z-10 mt-auto">
               <div className="bg-[#070D0A]/80 border border-amber-900/40 rounded-xl p-3.5 shadow-sm">
                 <div className="text-[11px] font-semibold text-slate-300 mb-1">Growing Degree Days</div>
-                <div className="text-xl font-bold text-white font-display">1,450 GDD</div>
+                <div className="text-xl font-bold text-white font-display">
+                  {(((prediction as any)?.validatedFeatures?.gdd ?? 1200) as number).toLocaleString()} GDD
+                </div>
                 <p className="text-[10px] text-amber-400 font-medium mt-1">Thermal accumulation on track</p>
               </div>
 
@@ -309,7 +314,7 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
                   Algorithm Reliability Index
                 </span>
                 <span className="agri-pill agri-pill-emerald">
-                  {prediction.confidenceLevel}
+                  {prediction.confidenceLevel || (prediction.confidenceScore >= 85 ? 'High' : 'Moderate')}
                 </span>
               </div>
 
@@ -350,9 +355,15 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
 
               <div className="pt-2 border-t border-emerald-950/40 flex items-center justify-between text-xs">
                 <span className="text-[#D1DED6]">Yield Margin:</span>
-                <span className="text-emerald-400 font-semibold font-mono">
-                  +{(prediction.predictedYieldPerHectare - prediction.regionalAvg).toFixed(2)} t/ha above district
-                </span>
+                {(() => {
+                  const margin = prediction.predictedYieldPerHectare - prediction.regionalAvg;
+                  const sign = margin >= 0 ? '+' : '';
+                  return (
+                    <span className={`${margin >= 0 ? 'text-emerald-400' : 'text-amber-400'} font-semibold font-mono`}>
+                      {sign}{margin.toFixed(2)} t/ha {margin >= 0 ? 'above' : 'below'} district
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -515,13 +526,15 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
                 <div className="space-y-4 text-xs">
                   <div>
                     <div className="flex justify-between font-semibold text-white mb-1">
-                      <span>Soil Nitrogen (N)</span>
+                      <label htmlFor="sim-n-range">Soil Nitrogen (N)</label>
                       <span className="text-emerald-400 font-bold">{simN} kg/ha</span>
                     </div>
                     <input
+                      id="sim-n-range"
+                      name="simN"
                       type="range"
-                      min="30"
-                      max="120"
+                      min="80"
+                      max="600"
                       value={simN}
                       onChange={(e) => handleSliderChange(Number(e.target.value), simMoisture, simPh)}
                       className="w-full h-2 bg-[#070D0A] rounded-lg accent-emerald-500 cursor-pointer"
@@ -530,10 +543,12 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
 
                   <div>
                     <div className="flex justify-between font-semibold text-white mb-1">
-                      <span>Soil Moisture</span>
+                      <label htmlFor="sim-moisture-range">Soil Moisture</label>
                       <span className="text-sky-400 font-bold">{simMoisture}%</span>
                     </div>
                     <input
+                      id="sim-moisture-range"
+                      name="simMoisture"
                       type="range"
                       min="15"
                       max="60"
@@ -545,10 +560,12 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
 
                   <div>
                     <div className="flex justify-between font-semibold text-white mb-1">
-                      <span>Soil pH Level</span>
+                      <label htmlFor="sim-ph-range">Soil pH Level</label>
                       <span className="text-amber-400 font-bold">{simPh} pH</span>
                     </div>
                     <input
+                      id="sim-ph-range"
+                      name="simPh"
                       type="range"
                       min="5.0"
                       max="8.5"

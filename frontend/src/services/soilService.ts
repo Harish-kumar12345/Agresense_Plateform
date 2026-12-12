@@ -117,7 +117,7 @@ export const soilService = {
     }
 
     return {
-      ph: districtProfile ? districtProfile.soil_ph : 7.2,
+      ph: Number(Number(districtProfile ? districtProfile.soil_ph : 7.2).toFixed(1)),
       moisture: Math.min(60, Math.max(15, moisture || (districtProfile ? districtProfile.soil_moisture_pct : 34))),
       temperature: temp || 24,
       nitrogen: districtProfile ? districtProfile.soil_n : 190,
@@ -136,13 +136,13 @@ export const soilService = {
   saveManualSoilTest(farmId: string, customSoil: Partial<SoilData>): SoilData {
     const existing = localStorage.getItem(`${STORAGE_PREFIX}${farmId}`);
     let base: SoilData = {
-      ph: 6.5,
+      ph: 7.0,
       moisture: 35,
       temperature: 25,
-      nitrogen: 70,
-      phosphorus: 50,
-      potassium: 80,
-      organic_matter: 2.0,
+      nitrogen: 190,
+      phosphorus: 25,
+      potassium: 215,
+      organic_matter: 0.65,
       salinity: 0.5,
       type: 'Clay Loam',
       drainage: 'Well-drained'

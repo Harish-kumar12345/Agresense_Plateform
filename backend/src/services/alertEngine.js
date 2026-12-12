@@ -4,20 +4,21 @@ const { Alert } = require('../models/Alert');
 const inMemoryAlertStore = new Map();
 
 /**
- * Generates 24-hour unique deduplication key
+ * Generates 24-hour unique deduplication key scoped per user + farm
  */
-const generateDedupKey = (farmId, alertType, conditionCode) => {
+const generateDedupKey = (userScope, farmId, alertType, conditionCode) => {
   const dateStr = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-  return `${farmId}_${alertType}_${conditionCode}_${dateStr}`;
+  return `${userScope || 'anon'}_${farmId}_${alertType}_${conditionCode}_${dateStr}`;
 };
 
 /**
  * Smart Alert Evaluation Engine
  * Evaluates real application telemetry from all AgriSense modules
  */
-const evaluateTelemetry = async (telemetry = {}) => {
+const evaluateTelemetry = async (telemetry = {}, options = {}) => {
   const alertsToInsert = [];
   const evaluatedAlerts = [];
+  const userId = options.userId || telemetry.userId || null;
 
   const {
     farm = { id: 'farm_01', name: 'Ghaziabad Rice Field', crop: 'Rice' },
@@ -30,9 +31,9 @@ const evaluateTelemetry = async (telemetry = {}) => {
     market = {}
   } = telemetry;
 
-  const farmId = farm.id || 'farm_01';
-  const farmName = farm.name || 'AgriSense Farm';
-  const crop = farm.crop || 'Rice';
+  const farmId = (typeof farm?.id === 'string' && farm.id.trim()) ? farm.id.trim() : 'farm_01';
+  const farmName = (typeof farm?.name === 'string' && farm.name.trim()) ? farm.name.trim() : 'AgriSense Farm';
+  const crop = (typeof farm?.crop === 'string' && farm.crop.trim()) ? farm.crop.trim() : 'Rice';
 
 // Load Empirical Data-Driven Alert Thresholds (Module 6)
 const alertThresholds = require('../config/alertThresholds.json');
@@ -48,8 +49,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   const frostLimit = alertThresholds?.global_limits?.temperature?.frost_risk ?? 14;
 
   if (temp >= heatLimit) {
-    const key = generateDedupKey(farmId, 'weather', 'heat_stress');
+    const key = generateDedupKey(userId, farmId, 'weather', 'heat_stress');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -62,8 +64,9 @@ const alertThresholds = require('../config/alertThresholds.json');
       target_module: 'weather'
     });
   } else if (temp <= frostLimit) {
-    const key = generateDedupKey(farmId, 'weather', 'frost_risk');
+    const key = generateDedupKey(userId, farmId, 'weather', 'frost_risk');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -77,9 +80,10 @@ const alertThresholds = require('../config/alertThresholds.json');
     });
   }
 
-  if (rain >= 15 || (weather.description && weather.description.toLowerCase().includes('heavy rain'))) {
-    const key = generateDedupKey(farmId, 'weather', 'heavy_rain');
+  if (rain >= 15 || (typeof weather.description === 'string' && weather.description.toLowerCase().includes('heavy rain'))) {
+    const key = generateDedupKey(userId, farmId, 'weather', 'heavy_rain');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -104,8 +108,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   const ph = soil.ph ?? 6.8;
 
   if (moisture < moistureCrit) {
-    const key = generateDedupKey(farmId, 'soil', 'low_moisture');
+    const key = generateDedupKey(userId, farmId, 'soil', 'low_moisture');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -120,8 +125,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   }
 
   if (ph < phAcidic || ph > phAlkaline) {
-    const key = generateDedupKey(farmId, 'soil', 'abnormal_ph');
+    const key = generateDedupKey(userId, farmId, 'soil', 'abnormal_ph');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -142,8 +148,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   const diseaseName = disease.name || disease.disease || 'Fungal Blast / Leaf Spot';
 
   if (riskScore >= 60) {
-    const key = generateDedupKey(farmId, 'disease', 'high_risk');
+    const key = generateDedupKey(userId, farmId, 'disease', 'high_risk');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -164,8 +171,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   const currentStage = gdd.currentStage || 'Grain Filling Stage';
 
   if (gddProgress >= 80) {
-    const key = generateDedupKey(farmId, 'crop_gdd', 'harvest_approaching');
+    const key = generateDedupKey(userId, farmId, 'crop_gdd', 'harvest_approaching');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -186,9 +194,10 @@ const alertThresholds = require('../config/alertThresholds.json');
   const baselineYield = yieldData.historicalAvgYield ?? 5.5;
 
   if (predictedYield < baselineYield * 0.85) {
-    const key = generateDedupKey(farmId, 'yield', 'yield_drop');
+    const key = generateDedupKey(userId, farmId, 'yield', 'yield_drop');
     const dropPct = Math.round(((baselineYield - predictedYield) / baselineYield) * 100);
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -208,8 +217,9 @@ const alertThresholds = require('../config/alertThresholds.json');
   if (Array.isArray(inventory) && inventory.length > 0) {
     inventory.forEach((item) => {
       if (item.quantity <= item.reorderPoint || item.quantity < 30) {
-        const key = generateDedupKey(farmId, 'inventory', `low_stock_${item.id || item.name}`);
+        const key = generateDedupKey(userId, farmId, 'inventory', `low_stock_${item.id || item.name}`);
         alertsToInsert.push({
+          userId,
           farm_id: farmId,
           farm_name: farmName,
           crop,
@@ -225,8 +235,9 @@ const alertThresholds = require('../config/alertThresholds.json');
     });
   } else {
     // Standard inventory telemetry check
-    const key = generateDedupKey(farmId, 'inventory', 'low_stock_urea');
+    const key = generateDedupKey(userId, farmId, 'inventory', 'low_stock_urea');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
@@ -244,18 +255,19 @@ const alertThresholds = require('../config/alertThresholds.json');
   // 7. MARKET PRICE ALERTS
   // ----------------------------------------------------
   const currentPrice = market.currentPrice ?? market.modalPrice ?? 2450;
-  const priceTrend = market.priceTrend || 'increasing (+6.5%)';
+  const priceTrend = typeof market.priceTrend === 'string' ? market.priceTrend : 'increasing (+6.5%)';
 
   if (priceTrend.includes('+') || priceTrend.includes('increasing')) {
-    const key = generateDedupKey(farmId, 'market', 'price_spike');
+    const key = generateDedupKey(userId, farmId, 'market', 'price_spike');
     alertsToInsert.push({
+      userId,
       farm_id: farmId,
       farm_name: farmName,
       crop,
       alert_type: 'market',
       severity: 'Info',
       title: `💰 Market Price Surge for ${crop}`,
-      reason: `Current market price at Ghaziabad Mandi increased to ₹${currentPrice}/quintal (${priceTrend}).`,
+      reason: `Current market price at mandi changed to ₹${currentPrice}/quintal (${priceTrend}).`,
       recommended_action: 'Consider locking in crop sales or pre-booking transport for upcoming harvest yield.',
       dedup_key: key,
       target_module: 'prices'
@@ -310,22 +322,19 @@ const getAlerts = async (filter = {}) => {
   const mongoose = require('mongoose');
   const isDbConnected = mongoose.connection && mongoose.connection.readyState === 1;
 
-  try {
-    if (isDbConnected && Alert && Alert.find) {
-      const query = {};
-      if (filter.farm_id) query.farm_id = filter.farm_id;
-      if (filter.severity && filter.severity !== 'all') query.severity = filter.severity;
-      if (filter.alert_type && filter.alert_type !== 'all') query.alert_type = filter.alert_type;
-      if (filter.status && filter.status !== 'all') query.status = filter.status;
+  if (isDbConnected && Alert && Alert.find) {
+    const query = {};
+    if (filter.userId) query.userId = filter.userId;
+    if (filter.farm_id) query.farm_id = filter.farm_id;
+    if (filter.severity && filter.severity !== 'all') query.severity = filter.severity;
+    if (filter.alert_type && filter.alert_type !== 'all') query.alert_type = filter.alert_type;
+    if (filter.status && filter.status !== 'all') query.status = filter.status;
 
-      const list = await Alert.find(query).sort({ createdAt: -1 }).limit(100);
-      if (list.length > 0) return list;
-    }
-  } catch (e) {
-    console.warn('DB fetch error, falling back to in-memory store:', e.message);
+    return await Alert.find(query).sort({ createdAt: -1 }).limit(100);
   }
 
   let items = Array.from(inMemoryAlertStore.values());
+  if (filter.userId) items = items.filter(a => a.userId === filter.userId);
   if (filter.farm_id) items = items.filter(a => a.farm_id === filter.farm_id);
   if (filter.severity && filter.severity !== 'all') items = items.filter(a => a.severity === filter.severity);
   if (filter.alert_type && filter.alert_type !== 'all') items = items.filter(a => a.alert_type === filter.alert_type);
@@ -334,19 +343,19 @@ const getAlerts = async (filter = {}) => {
   return items.sort((a, b) => new Date(b.createdAt || Date.now()) - new Date(a.createdAt || Date.now()));
 };
 
-const markAsRead = async (alertId) => {
+const markAsRead = async (alertId, accessFilter = {}) => {
   const mongoose = require('mongoose');
   const isDbConnected = mongoose.connection && mongoose.connection.readyState === 1;
 
-  try {
-    if (isDbConnected && mongoose.Types.ObjectId.isValid(alertId) && Alert && Alert.findByIdAndUpdate) {
-      const doc = await Alert.findByIdAndUpdate(alertId, { status: 'read' }, { new: true });
-      if (doc) return doc;
-    }
-  } catch (e) {}
+  if (isDbConnected && Alert && Alert.findOneAndUpdate) {
+    if (!mongoose.Types.ObjectId.isValid(alertId)) return null;
+    const query = { _id: alertId };
+    if (accessFilter.userId) query.userId = accessFilter.userId;
+    return await Alert.findOneAndUpdate(query, { status: 'read' }, { new: true });
+  }
 
   for (const [key, item] of inMemoryAlertStore.entries()) {
-    if (item._id === alertId || item.id === alertId) {
+    if ((item._id === alertId || item.id === alertId) && (!accessFilter.userId || item.userId === accessFilter.userId)) {
       item.status = 'read';
       inMemoryAlertStore.set(key, item);
       return item;
@@ -355,19 +364,20 @@ const markAsRead = async (alertId) => {
   return null;
 };
 
-const markAllAsRead = async (farmId) => {
+const markAllAsRead = async (farmId, accessFilter = {}) => {
   const mongoose = require('mongoose');
   const isDbConnected = mongoose.connection && mongoose.connection.readyState === 1;
 
-  try {
-    if (isDbConnected && Alert && Alert.updateMany) {
-      const query = farmId ? { farm_id: farmId } : {};
-      await Alert.updateMany(query, { status: 'read' });
-    }
-  } catch (e) {}
+  if (isDbConnected && Alert && Alert.updateMany) {
+    const query = {};
+    if (farmId) query.farm_id = farmId;
+    if (accessFilter.userId) query.userId = accessFilter.userId;
+    await Alert.updateMany(query, { status: 'read' });
+    return { success: true };
+  }
 
   for (const [key, item] of inMemoryAlertStore.entries()) {
-    if (!farmId || item.farm_id === farmId) {
+    if ((!farmId || item.farm_id === farmId) && (!accessFilter.userId || item.userId === accessFilter.userId)) {
       item.status = 'read';
       inMemoryAlertStore.set(key, item);
     }
@@ -375,23 +385,24 @@ const markAllAsRead = async (farmId) => {
   return { success: true };
 };
 
-const deleteAlert = async (alertId) => {
+const deleteAlert = async (alertId, accessFilter = {}) => {
   const mongoose = require('mongoose');
   const isDbConnected = mongoose.connection && mongoose.connection.readyState === 1;
 
-  try {
-    if (isDbConnected && mongoose.Types.ObjectId.isValid(alertId) && Alert && Alert.findByIdAndDelete) {
-      await Alert.findByIdAndDelete(alertId);
-    }
-  } catch (e) {}
+  if (isDbConnected && Alert && Alert.findOneAndDelete) {
+    if (!mongoose.Types.ObjectId.isValid(alertId)) return null;
+    const query = { _id: alertId };
+    if (accessFilter.userId) query.userId = accessFilter.userId;
+    return await Alert.findOneAndDelete(query);
+  }
 
   for (const [key, item] of inMemoryAlertStore.entries()) {
-    if (item._id === alertId || item.id === alertId) {
+    if ((item._id === alertId || item.id === alertId) && (!accessFilter.userId || item.userId === accessFilter.userId)) {
       inMemoryAlertStore.delete(key);
-      break;
+      return item;
     }
   }
-  return { success: true };
+  return null;
 };
 
 module.exports = {

@@ -37,13 +37,13 @@ def preprocess_image(image: Image.Image):
 def predict_from_source(source_str):
     import onnxruntime as ort
 
-    if os.path.exists(source_str):
-        img = Image.open(source_str)
-    else:
-        if ',' in source_str:
-            source_str = source_str.split(',', 1)[1]
-        decoded = base64.b64decode(source_str)
-        img = Image.open(io.BytesIO(decoded))
+    if not isinstance(source_str, str) or not source_str.strip():
+        raise ValueError("Invalid base64 image payload")
+
+    if ',' in source_str:
+        source_str = source_str.split(',', 1)[1]
+    decoded = base64.b64decode(source_str)
+    img = Image.open(io.BytesIO(decoded))
 
     labels = load_labels()
     tensor = preprocess_image(img)

@@ -118,24 +118,37 @@ const calculateStatus = (qty, expiryDate) => {
   return 'Available';
 };
 
+const escapeRegex = (val) => val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * GET /api/inventory
- * Fetch inventory items with user-level scoping, optional category/status filtering & search
+ * Fetch inventory items with strict user-level scoping, optional category/status filtering & escaped search
  */
 router.get('/inventory', requireAuth, async (req, res) => {
   try {
     const { category, status, search } = req.query;
-    const userId = req.user?.sub;
-    const isOfficer = req.user?.role === 'officer';
+    if (
+      (category !== undefined && typeof category !== 'string') ||
+      (status !== undefined && typeof status !== 'string') ||
+      (search !== undefined && typeof search !== 'string')
+    ) {
+      return res.status(400).json({ success: false, message: 'Query filters must be strings' });
+    }
+
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
+    const cleanCategory = category?.trim();
+    const cleanStatus = status?.trim();
+    const cleanSearch = search?.trim();
 
     if (mongoose.connection.readyState === 1) {
-      let query = {};
-      if (!isOfficer && userId) {
-        query.$or = [{ userId }, { userId: 'default_farmer' }];
+      const query = {};
+      if (!isOfficer) {
+        query.userId = userId;
       }
-      if (category) query.category = category;
-      if (status) query.status = status;
-      if (search) query.name = { $regex: search, $options: 'i' };
+      if (cleanCategory) query.category = cleanCategory;
+      if (cleanStatus) query.status = cleanStatus;
+      if (cleanSearch) query.name = { $regex: escapeRegex(cleanSearch), $options: 'i' };
 
       const items = await Inventory.find(query).sort({ createdAt: -1 });
       return res.json({ success: true, count: items.length, items });
@@ -143,12 +156,15 @@ router.get('/inventory', requireAuth, async (req, res) => {
 
     // Offline Fallback
     let items = inMemoryInventory;
-    if (!isOfficer && userId) {
-      items = items.filter(i => i.userId === userId || i.userId === 'default_farmer');
+    if (!isOfficer) {
+      items = items.filter(i => String(i.userId) === userId);
     }
-    if (category) items = items.filter(i => i.category === category);
-    if (status) items = items.filter(i => i.status === status);
-    if (search) items = items.filter(i => i.name.toLowerCase().includes(search.toLowerCase()));
+    if (cleanCategory) items = items.filter(i => i.category === cleanCategory);
+    if (cleanStatus) items = items.filter(i => i.status === cleanStatus);
+    if (cleanSearch) {
+      const sLower = cleanSearch.toLowerCase();
+      items = items.filter(i => typeof i.name === 'string' && i.name.toLowerCase().includes(sLower));
+    }
 
     return res.json({ success: true, count: items.length, items, usingFallbackData: true });
   } catch (error) {
@@ -158,42 +174,148 @@ router.get('/inventory', requireAuth, async (req, res) => {
 });
 
 /**
+ * GET /api/inventory/logs
+ * Fetch application logs scoped to authenticated user (placed before /inventory/:id)
+ */
+router.get('/inventory/logs', requireAuth, async (req, res) => {
+  try {
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
+
+    if (mongoose.connection.readyState === 1) {
+      const query = !isOfficer ? { userId } : {};
+      const logs = await ApplicationLog.find(query).sort({ date: -1 });
+      return res.json({ success: true, count: logs.length, logs });
+    }
+
+    // Offline fallback
+    let logs = inMemoryLogs;
+    if (!isOfficer) {
+      logs = logs.filter(l => String(l.userId) === userId);
+    }
+    return res.json({ success: true, count: logs.length, logs, usingFallbackData: true });
+  } catch (error) {
+    console.error('Error fetching inventory logs:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * GET /api/inventory/cibrc-guide (and /api/cibrc-guide)
+ * Query CIBRC-approved agrochemicals, registered label claims, doses & PHI
+ */
+router.get(['/inventory/cibrc-guide', '/cibrc-guide'], (req, res) => {
+  try {
+    const { crop, pest, category, search } = req.query;
+    if (
+      (crop !== undefined && typeof crop !== 'string') ||
+      (pest !== undefined && typeof pest !== 'string') ||
+      (category !== undefined && typeof category !== 'string') ||
+      (search !== undefined && typeof search !== 'string')
+    ) {
+      return res.status(400).json({ success: false, message: 'Query filters must be strings' });
+    }
+
+    let results = cibrcAgrochemicals;
+
+    if (crop && crop.trim()) {
+      const cLower = crop.trim().toLowerCase();
+      results = results.filter(item => Array.isArray(item.target_crops) && item.target_crops.some(c => c.toLowerCase().includes(cLower)));
+    }
+    if (pest && pest.trim()) {
+      const pLower = pest.trim().toLowerCase();
+      results = results.filter(item => Array.isArray(item.target_pests) && item.target_pests.some(p => p.toLowerCase().includes(pLower)));
+    }
+    if (category && category.trim()) {
+      const catLower = category.trim().toLowerCase();
+      results = results.filter(item => typeof item.category === 'string' && item.category.toLowerCase() === catLower);
+    }
+    if (search && search.trim()) {
+      const sLower = search.trim().toLowerCase();
+      results = results.filter(item =>
+        (typeof item.chemical_name === 'string' && item.chemical_name.toLowerCase().includes(sLower)) ||
+        (Array.isArray(item.common_brands) && item.common_brands.some(b => b.toLowerCase().includes(sLower))) ||
+        (Array.isArray(item.target_pests) && item.target_pests.some(p => p.toLowerCase().includes(sLower))) ||
+        (Array.isArray(item.target_crops) && item.target_crops.some(c => c.toLowerCase().includes(sLower)))
+      );
+    }
+
+    return res.json({
+      success: true,
+      count: results.length,
+      authority: 'Central Insecticide Board & Registration Committee (CIBRC), GoI',
+      source_portal: 'https://cibrc.gov.in/major-uses-of-pesticides/',
+      data: results
+    });
+  } catch (error) {
+    console.error('Error fetching CIBRC guide:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+/**
  * POST /api/inventory
- * Add a new inventory item scoped to the user
+ * Add a new inventory item scoped strictly to the authenticated user
  */
 router.post('/inventory', requireAuth, async (req, res) => {
   try {
-    const { name, category, type, quantity, unit, purchase_date, expiry_date, cost, notes, farmId } = req.body;
-    const userId = req.user?.sub || 'default_farmer';
+    const { name, category, type, quantity, unit, purchase_date, expiry_date, cost, notes, farmId, min_threshold, batch_number, supplier, cost_per_unit } = req.body || {};
+    const userId = String(req.user.sub);
 
-    if (!name || !category || quantity === undefined) {
-      return res.status(400).json({ success: false, message: 'Name, category, and quantity are required.' });
+    if (
+      typeof name !== 'string' || !name.trim() ||
+      typeof category !== 'string' || !['Fertilizer', 'Pesticide'].includes(category) ||
+      quantity === undefined
+    ) {
+      return res.status(400).json({ success: false, message: 'Valid name, category (Fertilizer or Pesticide), and quantity are required.' });
     }
 
     const qtyNum = Number(quantity);
-    if (isNaN(qtyNum) || qtyNum < 0) {
+    if (!Number.isFinite(qtyNum) || qtyNum < 0) {
       return res.status(400).json({ success: false, message: 'Quantity must be a non-negative number.' });
     }
-    const costNum = Number(cost);
-    if (!isNaN(costNum) && costNum < 0) {
-      return res.status(400).json({ success: false, message: 'Cost cannot be negative.' });
+    const costNum = cost !== undefined ? Number(cost) : 0;
+    if (!Number.isFinite(costNum) || costNum < 0) {
+      return res.status(400).json({ success: false, message: 'Cost must be a non-negative number.' });
     }
 
-    const status = calculateStatus(qtyNum, expiry_date);
+    let validPurchaseDate = new Date();
+    if (purchase_date !== undefined && purchase_date !== null && purchase_date !== '') {
+      const pd = new Date(purchase_date);
+      if (isNaN(pd.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid purchase_date.' });
+      }
+      validPurchaseDate = pd;
+    }
+
+    let validExpiryDate = undefined;
+    if (expiry_date !== undefined && expiry_date !== null && expiry_date !== '') {
+      const ed = new Date(expiry_date);
+      if (isNaN(ed.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid expiry_date.' });
+      }
+      validExpiryDate = ed;
+    }
+
+    const status = calculateStatus(qtyNum, validExpiryDate);
 
     if (mongoose.connection.readyState === 1) {
       const newItem = await Inventory.create({
         userId,
-        farmId,
-        name,
+        farmId: typeof farmId === 'string' ? farmId.trim() : undefined,
+        name: name.trim(),
         category,
-        type: type || 'General',
+        type: typeof type === 'string' && type.trim() ? type.trim() : 'General',
         quantity: qtyNum,
-        unit: unit || 'kg',
-        purchase_date: purchase_date || new Date(),
-        expiry_date,
-        cost: Number(cost) || 0,
-        notes: notes || '',
+        unit: typeof unit === 'string' && unit.trim() ? unit.trim() : 'kg',
+        purchase_date: validPurchaseDate,
+        ...(validExpiryDate && { expiry_date: validExpiryDate }),
+        cost: costNum,
+        ...(min_threshold !== undefined && Number.isFinite(Number(min_threshold)) && Number(min_threshold) >= 0 && { min_threshold: Number(min_threshold) }),
+        ...(typeof batch_number === 'string' && { batch_number: batch_number.trim() }),
+        ...(typeof supplier === 'string' && { supplier: supplier.trim() }),
+        ...(cost_per_unit !== undefined && Number.isFinite(Number(cost_per_unit)) && Number(cost_per_unit) >= 0 && { cost_per_unit: Number(cost_per_unit) }),
+        notes: typeof notes === 'string' ? notes.trim() : '',
         status
       });
       return res.status(201).json({ success: true, item: newItem });
@@ -203,16 +325,16 @@ router.post('/inventory', requireAuth, async (req, res) => {
     const newItem = {
       _id: 'inv_' + Date.now(),
       userId,
-      farmId,
-      name,
+      farmId: typeof farmId === 'string' ? farmId.trim() : undefined,
+      name: name.trim(),
       category,
-      type: type || 'General',
+      type: typeof type === 'string' && type.trim() ? type.trim() : 'General',
       quantity: qtyNum,
-      unit: unit || 'kg',
-      purchase_date: purchase_date || new Date().toISOString().split('T')[0],
-      expiry_date,
-      cost: Number(cost) || 0,
-      notes: notes || '',
+      unit: typeof unit === 'string' && unit.trim() ? unit.trim() : 'kg',
+      purchase_date: validPurchaseDate.toISOString().split('T')[0],
+      ...(validExpiryDate && { expiry_date: validExpiryDate.toISOString().split('T')[0] }),
+      cost: costNum,
+      notes: typeof notes === 'string' ? notes.trim() : '',
       status
     };
     inMemoryInventory.unshift(newItem);
@@ -224,174 +346,74 @@ router.post('/inventory', requireAuth, async (req, res) => {
 });
 
 /**
- * PUT /api/inventory/:id
- * Edit existing inventory item with proper status recalculation from actual quantity
- */
-router.put('/inventory/:id', requireAuth, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const allowedFields = ['name', 'category', 'quantity', 'unit', 'min_threshold', 'expiry_date', 'batch_number', 'supplier', 'notes', 'cost_per_unit'];
-    const updateData = {};
-    for (const key of allowedFields) {
-      if (req.body && req.body[key] !== undefined) {
-        updateData[key] = req.body[key];
-      }
-    }
-    const userId = req.user?.sub;
-    const isOfficer = req.user?.role === 'officer';
-
-    if (mongoose.connection.readyState === 1) {
-      if (!mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(404).json({ success: false, message: 'Inventory item not found' });
-      }
-
-      const query = { _id: id };
-      if (!isOfficer && userId) {
-        query.$or = [{ userId }, { userId: 'default_farmer' }];
-      }
-
-      const existingItem = await Inventory.findOne(query);
-      if (!existingItem) {
-        return res.status(404).json({ success: false, message: 'Inventory item not found or unauthorized' });
-      }
-
-      if (updateData.quantity !== undefined || updateData.expiry_date !== undefined) {
-        const qty = updateData.quantity !== undefined ? Number(updateData.quantity) : existingItem.quantity;
-        const exp = updateData.expiry_date !== undefined ? updateData.expiry_date : existingItem.expiry_date;
-        updateData.status = calculateStatus(qty, exp);
-      }
-
-      const updatedItem = await Inventory.findByIdAndUpdate(id, updateData, { new: true, runValidators: true });
-      return res.json({ success: true, item: updatedItem });
-    }
-
-    // Offline fallback
-    const idx = inMemoryInventory.findIndex(i => i._id === id);
-    if (idx === -1) {
-      return res.status(404).json({ success: false, message: 'Inventory item not found' });
-    }
-
-    const currentItem = inMemoryInventory[idx];
-    if (!isOfficer && userId && currentItem.userId !== userId && currentItem.userId !== 'default_farmer') {
-      return res.status(403).json({ success: false, message: 'Unauthorized to edit this item' });
-    }
-
-    const qty = updateData.quantity !== undefined ? Number(updateData.quantity) : currentItem.quantity;
-    const exp = updateData.expiry_date !== undefined ? updateData.expiry_date : currentItem.expiry_date;
-    updateData.status = calculateStatus(qty, exp);
-
-    inMemoryInventory[idx] = { ...currentItem, ...updateData };
-    return res.json({ success: true, item: inMemoryInventory[idx], usingFallbackData: true });
-  } catch (error) {
-    console.error('Error updating inventory item:', error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
- * DELETE /api/inventory/:id
- * Delete inventory item with genuine 404 validation
- */
-router.delete('/inventory/:id', requireAuth, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const userId = req.user?.sub;
-    const isOfficer = req.user?.role === 'officer';
-
-    if (mongoose.connection.readyState === 1) {
-      if (!mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(404).json({ success: false, message: 'Inventory item not found' });
-      }
-
-      const query = { _id: id };
-      if (!isOfficer && userId) {
-        query.$or = [{ userId }, { userId: 'default_farmer' }];
-      }
-
-      const deleted = await Inventory.findOneAndDelete(query);
-      if (!deleted) {
-        return res.status(404).json({ success: false, message: 'Inventory item not found or unauthorized' });
-      }
-
-      return res.json({ success: true, message: 'Item deleted successfully' });
-    }
-
-    // Offline fallback
-    const idx = inMemoryInventory.findIndex(i => i._id === id);
-    if (idx === -1) {
-      return res.status(404).json({ success: false, message: 'Inventory item not found' });
-    }
-
-    const item = inMemoryInventory[idx];
-    if (!isOfficer && userId && item.userId !== userId && item.userId !== 'default_farmer') {
-      return res.status(403).json({ success: false, message: 'Unauthorized to delete this item' });
-    }
-
-    inMemoryInventory.splice(idx, 1);
-    return res.json({ success: true, message: 'Item deleted successfully', usingFallbackData: true });
-  } catch (error) {
-    console.error('Error deleting inventory item:', error);
-    return res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-/**
  * POST /api/inventory/apply
- * Record application of fertilizer or pesticide:
- * Strictly validates quantity_used > 0, performs atomic stock decrement, updates status, and logs application
+ * Record application of fertilizer or pesticide with strict ownership verification and atomic stock decrement
  */
 router.post('/inventory/apply', requireAuth, async (req, res) => {
   try {
-    const { 
+    const {
       product_id, itemId, id,
-      crop, 
-      field, 
+      crop,
+      field,
       quantity_used, usedQuantity,
-      target_nutrient_or_pest, 
-      notes 
+      target_nutrient_or_pest,
+      notes
     } = req.body || {};
 
     const targetId = product_id || itemId || id;
     const rawQty = quantity_used !== undefined ? quantity_used : usedQuantity;
-    const userId = req.user?.sub;
-    const isOfficer = req.user?.role === 'officer';
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
 
-    if (!targetId || !crop || rawQty === undefined) {
-      return res.status(400).json({ success: false, message: 'Product ID, crop, and quantity used are required.' });
+    if (
+      typeof targetId !== 'string' || !targetId.trim() ||
+      typeof crop !== 'string' || !crop.trim() ||
+      rawQty === undefined
+    ) {
+      return res.status(400).json({ success: false, message: 'Valid product ID, crop, and quantity used are required.' });
     }
 
     const usedNum = Number(rawQty);
-    if (isNaN(usedNum) || usedNum <= 0) {
+    if (!Number.isFinite(usedNum) || usedNum <= 0) {
       return res.status(400).json({ success: false, message: 'Quantity used must be a positive number greater than 0.' });
     }
 
+    const cleanTargetId = targetId.trim();
+    const cleanCrop = crop.trim();
+    const cleanField = typeof field === 'string' && field.trim() ? field.trim() : 'Main Registered Field';
+    const cleanTarget = typeof target_nutrient_or_pest === 'string' && target_nutrient_or_pest.trim() ? target_nutrient_or_pest.trim() : 'Field Application';
+    const cleanNotes = typeof notes === 'string' ? notes.trim() : '';
+
     if (mongoose.connection.readyState === 1) {
-      if (!mongoose.Types.ObjectId.isValid(targetId)) {
+      if (!mongoose.Types.ObjectId.isValid(cleanTargetId)) {
         return res.status(404).json({ success: false, message: 'Inventory product not found' });
       }
 
-      const query = { _id: targetId };
-      if (!isOfficer && userId) {
-        query.$or = [{ userId }, { userId: 'default_farmer' }];
-      }
-
-      const targetItem = await Inventory.findOne(query);
-      if (!targetItem) {
+      const existing = await Inventory.findById(cleanTargetId);
+      if (!existing) {
         return res.status(404).json({ success: false, message: 'Inventory product not found' });
       }
+      if (!isOfficer && String(existing.userId) !== userId) {
+        return res.status(403).json({ success: false, message: 'Access denied to this inventory product' });
+      }
 
-      if (Number(targetItem.quantity) < usedNum) {
+      if (Number(existing.quantity) < usedNum) {
         return res.status(400).json({
           success: false,
-          message: `Insufficient stock: requested ${usedNum} ${targetItem.unit || 'units'}, but only ${targetItem.quantity} remaining.`
+          message: `Insufficient stock: requested ${usedNum} ${existing.unit || 'units'}, but only ${existing.quantity} remaining.`
         });
       }
 
-      const newQty = Number(targetItem.quantity) - usedNum;
-      const newStatus = calculateStatus(newQty, targetItem.expiry_date);
+      const newQty = Number(existing.quantity) - usedNum;
+      const newStatus = calculateStatus(newQty, existing.expiry_date);
 
+      const atomicQuery = {
+        _id: cleanTargetId,
+        quantity: { $gte: usedNum },
+        ...(!isOfficer ? { userId } : {})
+      };
       const updatedDoc = await Inventory.findOneAndUpdate(
-        { _id: targetId, quantity: { $gte: usedNum } },
+        atomicQuery,
         { $inc: { quantity: -usedNum }, $set: { status: newStatus } },
         { new: true }
       );
@@ -406,15 +428,15 @@ router.post('/inventory/apply', requireAuth, async (req, res) => {
       const logData = {
         userId,
         date: new Date(),
-        crop,
-        field: field || 'Main Registered Field',
-        product_id: targetId,
+        crop: cleanCrop,
+        field: cleanField,
+        product_id: cleanTargetId,
         product_name: updatedDoc.name,
         category: updatedDoc.category,
         quantity_used: usedNum,
         unit: updatedDoc.unit,
-        target_nutrient_or_pest: target_nutrient_or_pest || 'Field Application',
-        notes: notes || ''
+        target_nutrient_or_pest: cleanTarget,
+        notes: cleanNotes
       };
 
       const logEntry = await ApplicationLog.create(logData);
@@ -428,9 +450,12 @@ router.post('/inventory/apply', requireAuth, async (req, res) => {
     }
 
     // Offline fallback
-    const targetItem = inMemoryInventory.find(i => i._id === targetId);
+    const targetItem = inMemoryInventory.find(i => i._id === cleanTargetId);
     if (!targetItem) {
       return res.status(404).json({ success: false, message: 'Inventory product not found' });
+    }
+    if (!isOfficer && String(targetItem.userId) !== userId) {
+      return res.status(403).json({ success: false, message: 'Access denied to this inventory product' });
     }
 
     if (Number(targetItem.quantity) < usedNum) {
@@ -449,15 +474,15 @@ router.post('/inventory/apply', requireAuth, async (req, res) => {
       _id: 'log_' + Date.now(),
       userId,
       date: new Date().toISOString().split('T')[0],
-      crop,
-      field: field || 'Main Registered Field',
-      product_id: targetId,
+      crop: cleanCrop,
+      field: cleanField,
+      product_id: cleanTargetId,
       product_name: targetItem.name,
       category: targetItem.category,
       quantity_used: usedNum,
       unit: targetItem.unit,
-      target_nutrient_or_pest: target_nutrient_or_pest || 'Field Application',
-      notes: notes || ''
+      target_nutrient_or_pest: cleanTarget,
+      notes: cleanNotes
     };
     inMemoryLogs.unshift(logEntry);
 
@@ -475,72 +500,164 @@ router.post('/inventory/apply', requireAuth, async (req, res) => {
 });
 
 /**
- * GET /api/inventory/logs
- * Fetch application logs scoped to user
+ * PUT /api/inventory/:id
+ * Edit existing owned inventory item with validated whitelisted fields and status recalculation
  */
-router.get('/inventory/logs', requireAuth, async (req, res) => {
+router.put('/inventory/:id', requireAuth, async (req, res) => {
   try {
-    const userId = req.user?.sub;
-    const isOfficer = req.user?.role === 'officer';
+    const { id } = req.params;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const updateData = {};
+
+    for (const strKey of ['name', 'type', 'unit', 'batch_number', 'supplier', 'notes', 'farmId']) {
+      if (body[strKey] !== undefined) {
+        if (typeof body[strKey] !== 'string') {
+          return res.status(400).json({ success: false, message: `${strKey} must be a string` });
+        }
+        if ((strKey === 'name' || strKey === 'unit' || strKey === 'type') && !body[strKey].trim()) {
+          return res.status(400).json({ success: false, message: `${strKey} cannot be empty` });
+        }
+        updateData[strKey] = body[strKey].trim();
+      }
+    }
+
+    if (body.category !== undefined) {
+      if (typeof body.category !== 'string' || !['Fertilizer', 'Pesticide'].includes(body.category)) {
+        return res.status(400).json({ success: false, message: 'category must be Fertilizer or Pesticide' });
+      }
+      updateData.category = body.category;
+    }
+
+    for (const numKey of ['quantity', 'min_threshold', 'cost', 'cost_per_unit']) {
+      if (body[numKey] !== undefined) {
+        const val = Number(body[numKey]);
+        if (!Number.isFinite(val) || val < 0) {
+          return res.status(400).json({ success: false, message: `${numKey} must be a non-negative number` });
+        }
+        updateData[numKey] = val;
+      }
+    }
+
+    for (const dateKey of ['purchase_date', 'expiry_date']) {
+      if (body[dateKey] !== undefined) {
+        if (body[dateKey] === null || body[dateKey] === '') {
+          if (dateKey === 'expiry_date') updateData.expiry_date = null;
+        } else {
+          const d = new Date(body[dateKey]);
+          if (isNaN(d.getTime())) {
+            return res.status(400).json({ success: false, message: `Invalid ${dateKey}` });
+          }
+          updateData[dateKey] = d;
+        }
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid updatable fields provided' });
+    }
+
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
 
     if (mongoose.connection.readyState === 1) {
-      const query = (!isOfficer && userId) ? { $or: [{ userId }, { userId: 'default_farmer' }] } : {};
-      const logs = await ApplicationLog.find(query).sort({ date: -1 });
-      return res.json({ success: true, count: logs.length, logs });
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(404).json({ success: false, message: 'Inventory item not found' });
+      }
+
+      const existingItem = await Inventory.findById(id);
+      if (!existingItem) {
+        return res.status(404).json({ success: false, message: 'Inventory item not found' });
+      }
+      if (!isOfficer && String(existingItem.userId) !== userId) {
+        return res.status(403).json({ success: false, message: 'Unauthorized to edit this item' });
+      }
+
+      if (updateData.quantity !== undefined || updateData.expiry_date !== undefined) {
+        const qty = updateData.quantity !== undefined ? updateData.quantity : existingItem.quantity;
+        const exp = updateData.expiry_date !== undefined ? updateData.expiry_date : existingItem.expiry_date;
+        updateData.status = calculateStatus(qty, exp);
+      }
+
+      const updatedItem = await Inventory.findOneAndUpdate(
+        { _id: id, ...(!isOfficer ? { userId } : {}) },
+        { $set: updateData },
+        { new: true, runValidators: true }
+      );
+      return res.json({ success: true, item: updatedItem });
     }
 
     // Offline fallback
-    let logs = inMemoryLogs;
-    if (!isOfficer && userId) {
-      logs = logs.filter(l => l.userId === userId || l.userId === 'default_farmer');
+    const idx = inMemoryInventory.findIndex(i => i._id === id);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: 'Inventory item not found' });
     }
-    return res.json({ success: true, count: logs.length, logs, usingFallbackData: true });
+
+    const currentItem = inMemoryInventory[idx];
+    if (!isOfficer && String(currentItem.userId) !== userId) {
+      return res.status(403).json({ success: false, message: 'Unauthorized to edit this item' });
+    }
+
+    const qty = updateData.quantity !== undefined ? updateData.quantity : currentItem.quantity;
+    const exp = updateData.expiry_date !== undefined ? updateData.expiry_date : currentItem.expiry_date;
+    updateData.status = calculateStatus(qty, exp);
+
+    inMemoryInventory[idx] = { ...currentItem, ...updateData };
+    return res.json({ success: true, item: inMemoryInventory[idx], usingFallbackData: true });
   } catch (error) {
-    console.error('Error fetching inventory logs:', error);
+    console.error('Error updating inventory item:', error);
     return res.status(500).json({ success: false, message: error.message });
   }
 });
 
 /**
- * GET /api/inventory/cibrc-guide (and /api/cibrc-guide)
- * Query CIBRC-approved agrochemicals, registered label claims, doses & PHI
+ * DELETE /api/inventory/:id
+ * Delete owned inventory item with genuine 404/403 validation
  */
-router.get(['/inventory/cibrc-guide', '/cibrc-guide'], (req, res) => {
+router.delete('/inventory/:id', requireAuth, async (req, res) => {
   try {
-    const { crop, pest, category, search } = req.query;
-    let results = cibrcAgrochemicals;
+    const { id } = req.params;
+    const userId = String(req.user.sub);
+    const isOfficer = req.user.role === 'officer';
 
-    if (crop) {
-      const cLower = crop.toLowerCase();
-      results = results.filter(item => item.target_crops.some(c => c.toLowerCase().includes(cLower)));
-    }
-    if (pest) {
-      const pLower = pest.toLowerCase();
-      results = results.filter(item => item.target_pests.some(p => p.toLowerCase().includes(pLower)));
-    }
-    if (category) {
-      const catLower = category.toLowerCase();
-      results = results.filter(item => item.category.toLowerCase() === catLower);
-    }
-    if (search) {
-      const sLower = search.toLowerCase();
-      results = results.filter(item => 
-        item.chemical_name.toLowerCase().includes(sLower) ||
-        (Array.isArray(item.common_brands) && item.common_brands.some(b => b.toLowerCase().includes(sLower))) ||
-        (Array.isArray(item.target_pests) && item.target_pests.some(p => p.toLowerCase().includes(sLower))) ||
-        (Array.isArray(item.target_crops) && item.target_crops.some(c => c.toLowerCase().includes(sLower)))
-      );
+    if (mongoose.connection.readyState === 1) {
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(404).json({ success: false, message: 'Inventory item not found' });
+      }
+
+      const existing = await Inventory.findById(id).select('userId').lean();
+      if (!existing) {
+        return res.status(404).json({ success: false, message: 'Inventory item not found' });
+      }
+      if (!isOfficer && String(existing.userId) !== userId) {
+        return res.status(403).json({ success: false, message: 'Unauthorized to delete this item' });
+      }
+
+      const deleted = await Inventory.findOneAndDelete({
+        _id: id,
+        ...(!isOfficer ? { userId } : {})
+      });
+      if (!deleted) {
+        return res.status(404).json({ success: false, message: 'Inventory item not found or unauthorized' });
+      }
+
+      return res.json({ success: true, message: 'Item deleted successfully' });
     }
 
-    return res.json({
-      success: true,
-      count: results.length,
-      authority: 'Central Insecticide Board & Registration Committee (CIBRC), GoI',
-      source_portal: 'https://cibrc.gov.in/major-uses-of-pesticides/',
-      data: results
-    });
+    // Offline fallback
+    const idx = inMemoryInventory.findIndex(i => i._id === id);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: 'Inventory item not found' });
+    }
+
+    const item = inMemoryInventory[idx];
+    if (!isOfficer && String(item.userId) !== userId) {
+      return res.status(403).json({ success: false, message: 'Unauthorized to delete this item' });
+    }
+
+    inMemoryInventory.splice(idx, 1);
+    return res.json({ success: true, message: 'Item deleted successfully', usingFallbackData: true });
   } catch (error) {
-    console.error('Error fetching CIBRC guide:', error);
+    console.error('Error deleting inventory item:', error);
     return res.status(500).json({ success: false, message: error.message });
   }
 });

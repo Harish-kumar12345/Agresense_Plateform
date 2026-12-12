@@ -18,6 +18,7 @@ import { diseaseRiskService, DiseaseRiskResult } from '../../services/diseaseRis
 import { soilService } from '../../services/soilService';
 import { weatherService } from '../../services/weatherService';
 import { FarmData } from '../../services/farmService';
+import { farmActivityService } from '../../services/farmActivityService';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -57,7 +58,9 @@ export const DiseaseRiskModule: React.FC<DiseaseRiskModuleProps> = ({
   const farmArea = farm?.area_hectares || 2.5;
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmTitle = farm?.farm_name || 'Green Valley Rice Farm';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const cleanCity = rawCity && !rawCity.toLowerCase().includes('india') ? `${rawCity}, India` : rawCity;
+  const locationLabel = farm?.location_name || cleanCity || 'Ghaziabad, Uttar Pradesh';
 
   const [riskData, setRiskData] = useState<DiseaseRiskResult | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -70,13 +73,26 @@ export const DiseaseRiskModule: React.FC<DiseaseRiskModuleProps> = ({
     setError('');
 
     try {
-      const [soilRes, weatherRes] = await Promise.all([
+      const [soilRes, weatherRes, activities] = await Promise.all([
         soilService.getSoilAnalysis(safeLat, safeLon, farm?.farm_id || 'default_farm', selectedCrop),
-        weatherService.getLiveWeatherData(safeLat, safeLon, selectedCrop)
+        weatherService.getLiveWeatherData(safeLat, safeLon, selectedCrop),
+        farmActivityService.getActivities(farm?.farm_id, selectedCrop).catch(() => [])
       ]);
 
       const soil = soilRes.soilData;
       const weather = weatherRes.current;
+      const sowingAct = activities.find(a => a.activity_type === 'Sowing');
+      const harvestStatus = farmActivityService.calculateHarvestStatus(
+        selectedCrop,
+        sowingAct?.date,
+        undefined,
+        undefined,
+        farmArea,
+        weather.temperature_c,
+        undefined,
+        undefined,
+        activities
+      );
 
       const payload = {
         crop: selectedCrop,
@@ -94,7 +110,7 @@ export const DiseaseRiskModule: React.FC<DiseaseRiskModuleProps> = ({
           phosphorus: soil.phosphorus,
           potassium: soil.potassium
         },
-        gdd: 1450
+        gdd: harvestStatus.gddAccumulated
       };
 
       const result = await diseaseRiskService.predictDiseaseRisk(payload);
@@ -302,15 +318,15 @@ export const DiseaseRiskModule: React.FC<DiseaseRiskModuleProps> = ({
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
-                  data={[
-                    { day: 'Day 1 (Today)', risk: riskData.overallRiskScore, threshold: 50 },
-                    { day: 'Day 2', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 1.06))), threshold: 50 },
-                    { day: 'Day 3', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 1.14))), threshold: 50 },
-                    { day: 'Day 4', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 1.08))), threshold: 50 },
-                    { day: 'Day 5', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 0.94))), threshold: 50 },
-                    { day: 'Day 6', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 0.86))), threshold: 50 },
-                    { day: 'Day 7', risk: Math.min(95, Math.max(15, Math.round(riskData.overallRiskScore * 0.80))), threshold: 50 }
-                  ]}
+                  data={
+                    Array.isArray(riskData.historicalTrend) && riskData.historicalTrend.length > 0
+                      ? riskData.historicalTrend.map((pt, idx, arr) => ({
+                          day: idx === arr.length - 1 ? `${pt.day} (Today)` : pt.day,
+                          risk: pt.riskScorePct,
+                          threshold: 50
+                        }))
+                      : [{ day: 'Today', risk: riskData.overallRiskScore, threshold: 50 }]
+                  }
                   margin={{ top: 10, right: 20, left: -20, bottom: 5 }}
                 >
                   <defs>

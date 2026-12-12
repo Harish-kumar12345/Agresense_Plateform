@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const alertSchema = new mongoose.Schema(
   {
+    userId: { type: String, index: true, default: null },
     farm_id: { type: String, required: true, index: true },
     farm_name: { type: String, required: true },
     crop: { type: String, required: true },

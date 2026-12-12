@@ -81,7 +81,21 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
-  const socket = useMemo(() => io(backendUrl, { transports: ['websocket'] }), []);
+  const socket = useMemo(
+    () =>
+      io(backendUrl, {
+        transports: ['websocket', 'polling'],
+        auth: (cb) => {
+          try {
+            const token = localStorage.getItem('agrisense_token');
+            cb(token ? { token } : {});
+          } catch {
+            cb({});
+          }
+        }
+      }),
+    []
+  );
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -98,34 +112,62 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
     setShowScrollBottom(isScrolledUp);
   };
 
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    socket.emit('join', { roomId });
-    
+    const clearTypingTimer = () => {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+    };
+
+    const joinRoom = () => {
+      socket.emit('join', { roomId });
+    };
+
+    if (socket.connected) {
+      joinRoom();
+    }
+    socket.on('connect', joinRoom);
+
     socket.on('assistant_typing', () => {
       setIsTyping(true);
+      clearTypingTimer();
+      typingTimeoutRef.current = setTimeout(() => {
+        setIsTyping(false);
+      }, 40000);
     });
-    
+
     socket.on('user_message', ({ text: t }: { text: string }) => {
       setMessages((m) => [...m, { role: 'user', text: t, ts: Date.now() }]);
     });
-    
+
     socket.on('assistant_message', ({ text: t }: { text: string }) => {
+      clearTypingTimer();
       setIsTyping(false);
+      setIsUploadingImage(false);
       setMessages((m) => [...m, { role: 'assistant', text: t, ts: Date.now() }]);
     });
 
     socket.on('error', (err: any) => {
+      clearTypingTimer();
       setIsTyping(false);
+      setIsUploadingImage(false);
       console.warn('Chat socket error:', err);
     });
 
     socket.on('connect_error', (err: any) => {
+      clearTypingTimer();
       setIsTyping(false);
+      setIsUploadingImage(false);
       console.warn('Chat connection error:', err);
     });
-    
-    return () => { 
-      socket.disconnect(); 
+
+    return () => {
+      clearTypingTimer();
+      socket.off('connect', joinRoom);
+      socket.disconnect();
     };
   }, [roomId, socket]);
 
@@ -158,7 +200,6 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
     socket.emit('user_message', {
       roomId,
       text,
-      userId: currentFarm?.farmer_id || 'default_farmer',
       language,
       farmContext
     });
@@ -166,18 +207,17 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
 
   const handleImageUpload = (imageData: string, fileName: string) => {
     setIsUploadingImage(true);
-    
-    setMessages((m) => [...m, { 
-      role: 'user', 
-      text: `Uploaded plant sample: ${fileName}`, 
-      ts: Date.now() 
+
+    setMessages((m) => [...m, {
+      role: 'user',
+      text: `Uploaded plant sample: ${fileName}`,
+      ts: Date.now()
     }]);
-    
+
     socket.emit('plant_image_upload', {
       roomId,
       imageData,
       fileName,
-      userId: 'user-' + Math.random().toString(36).slice(2),
       language
     });
     
@@ -469,7 +509,7 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
         <div className="px-6 py-2 bg-emerald-950/40 border-t border-emerald-500/30 flex items-center justify-between text-xs text-emerald-300">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-            <span>Listening to voice query in {language === 'ml' ? 'Malayalam' : 'English'}...</span>
+            <span>Listening to voice query in English...</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-1 h-3 bg-emerald-400 rounded-full animate-pulse"></span>
@@ -513,7 +553,7 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyPress={handleKeyPress}
-              placeholder={language === 'ml' ? 'ഇവിടെ ടൈപ്പ് ചെയ്യുക...' : 'Ask about crop health, pest diagnosis, or irrigation...'}
+              placeholder="Ask about crop health, pest diagnosis, or irrigation..."
               className="w-full px-4 py-3 bg-slate-900 border border-white/10 rounded-xl text-sm text-white placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
             />
           </div>

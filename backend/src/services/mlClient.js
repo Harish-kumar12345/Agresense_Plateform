@@ -47,9 +47,9 @@ function runPythonScript(scriptName, inputData) {
 function calculateAgronomicYieldFallback(payload) {
   const crop = String(payload.crop || 'Rice').trim();
   const area = Number(payload.farm_area_ha || 1.5);
-  const N = Number(payload.soil_n || 70);
-  const P = Number(payload.soil_p || 50);
-  const K = Number(payload.soil_k || 80);
+  const N = Number.isFinite(Number(payload.soil_n)) ? Number(payload.soil_n) : 190;
+  const P = Number.isFinite(Number(payload.soil_p)) ? Number(payload.soil_p) : 25;
+  const K = Number.isFinite(Number(payload.soil_k)) ? Number(payload.soil_k) : 210;
   const ph = Number(payload.soil_ph || 6.5);
   const temp = Number(payload.temperature_c || 28);
   const humidity = Number(payload.humidity_pct || 70);
@@ -75,7 +75,12 @@ function calculateAgronomicYieldFallback(payload) {
   // If historical yield is supplied, only accept it if within a credible range (not > 1.5x baseline)
   const baseTarget = (histYield > 0 && histYield <= cropBase * 1.5) ? histYield : cropBase;
 
-  const npkAvg = (Math.min(1.15, Math.max(0.85, N / 70)) + Math.min(1.15, Math.max(0.85, P / 50)) + Math.min(1.15, Math.max(0.85, K / 80))) / 3;
+  // ICAR kg/ha normalization (N ~190, P ~25, K ~210)
+  const npkAvg = (
+    Math.min(1.15, Math.max(0.85, N / 190)) +
+    Math.min(1.15, Math.max(0.85, P / 25)) +
+    Math.min(1.15, Math.max(0.85, K / 210))
+  ) / 3;
   let soilMultiplier = 0.88 + npkAvg * 0.12; // ranges ~0.98 to 1.02
   if (ph < 5.5 || ph > 8.0) soilMultiplier *= 0.94;
 

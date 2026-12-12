@@ -32,6 +32,9 @@ import {
 } from 'recharts';
 import {
   cropPriceService,
+  CropPriceRecord,
+  MandiComparison,
+  PriceHistoryPoint,
   PriceAlert,
   RevenueEstimate
 } from '../../services/cropPriceService';
@@ -70,6 +73,7 @@ interface CropPriceModuleProps {
     city: string;
     country: string;
     state?: string;
+    district?: string;
   };
   crop?: string;
 }
@@ -86,7 +90,9 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
   const farmArea = farm?.area_hectares || 2.5;
   const selectedCrop = farm?.crop || crop || 'Rice';
   const farmName = farm?.farm_name || 'Green Valley Rice Farm';
-  const locationLabel = farm?.location_name || (location?.city ? `${location.city}, India` : 'Ghaziabad, Uttar Pradesh');
+  const rawCity = location?.city || '';
+  const cleanCity = rawCity && !rawCity.toLowerCase().includes('india') ? `${rawCity}, India` : rawCity;
+  const locationLabel = farm?.location_name || cleanCity || 'Ghaziabad, Uttar Pradesh';
 
   const resolvedState = useMemo(() => {
     if (location?.state && location.state !== 'India') return location.state;
@@ -154,11 +160,11 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
         if (p.changePercent != null && p.changePercent !== 0) {
           changeText = `${p.changePercent > 0 ? '+' : ''}${p.changePercent.toFixed(1)}%`;
         } else if (p.change != null && p.change !== 0) {
-          changeText = `${p.change > 0 ? '+' : ''}₹${Math.abs(p.change)}`;
+          changeText = `${p.change > 0 ? '+' : p.change < 0 ? '-' : ''}₹${Math.abs(p.change)}`;
         } else if (p.crop.toLowerCase() === 'sugarcane') {
           changeText = 'FRP';
         } else {
-          changeText = isUp ? '+1.2%' : '-0.8%';
+          changeText = '0.0%';
         }
 
         const unitAbbr = p.unit?.toLowerCase().includes('1000')
@@ -289,10 +295,16 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
       const yResult = await yieldService.predictYield(featurePayload);
       setYieldResult(yResult);
 
+      const effectiveModalPrice = (mandiRes.mandis && mandiRes.mandis.length > 0)
+        ? mandiRes.mandis[0].modalPrice
+        : (matched ? matched.modalPrice : 3000);
+      const effectiveTrendPct = matched?.changePercent ?? 0;
+
       const revenue = cropPriceService.calculateRevenue(
         activeCrop,
         yResult.totalProductionTons,
-        matched ? matched.modalPrice : 3000
+        effectiveModalPrice,
+        effectiveTrendPct
       );
       setRevenueEstimate(revenue);
 
@@ -315,7 +327,7 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
 
   const handleSaveAlert = (e: React.FormEvent) => {
     e.preventDefault();
-    const alert = cropPriceService.savePriceAlert(selectedCrop, alertTargetPrice, alertCondition);
+    const alert = cropPriceService.savePriceAlert(activeCrop, alertTargetPrice, alertCondition);
     setAlerts(prev => [alert, ...prev.filter(a => a.id !== alert.id)]);
     setIsAlertModalOpen(false);
   };
@@ -392,7 +404,7 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
               Live Agmarknet Sync
             </span>
             <Badge variant="harvest" size="sm">
-              🌾 {selectedCrop}
+              🌾 {activeCrop}
             </Badge>
           </div>
           <p className="text-xs text-slate-300 flex items-center gap-2 font-normal">
@@ -524,7 +536,7 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
             </span>
             <span className="text-xs font-semibold text-slate-400">/ Quintal</span>
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/30 text-xs font-bold">
-              <TrendingUp className="w-3.5 h-3.5" /> +1.8% vs Yesterday
+              <TrendingUp className="w-3.5 h-3.5" /> {currentCropRecord?.changePercent != null ? `${currentCropRecord.changePercent >= 0 ? '+' : ''}${currentCropRecord.changePercent}%` : 'Live'} vs Yesterday
             </span>
           </div>
 
@@ -672,8 +684,10 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                       ₹{item.minPrice} – ₹{item.maxPrice}
                     </td>
                     <td className="py-3.5 px-4 text-center">
-                      <Badge variant={item.trend === 'up' ? 'emerald' : 'slate'} size="sm">
-                        {item.trend === 'up' ? '↑ +1.8%' : '→ Stable'}
+                      <Badge variant={item.trend === 'up' ? 'emerald' : item.trend === 'down' ? 'rose' : 'slate'} size="sm">
+                        {item.changePercent != null
+                          ? `${item.changePercent > 0 ? '↑ +' : item.changePercent < 0 ? '↓ ' : '→ '}${item.changePercent}%`
+                          : item.trend === 'up' ? '↑ Up' : '→ Stable'}
                       </Badge>
                     </td>
                     <td className="py-3.5 px-4 text-right">
@@ -684,6 +698,10 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                           setActiveCrop(item.crop);
                           setCurrentCropRecord(item);
                           setCustomPriceScenario(item.modalPrice);
+                          const tons = yieldResult?.totalProductionTons ?? defaultTons;
+                          setRevenueEstimate(
+                            cropPriceService.calculateRevenue(item.crop, tons, item.modalPrice, item.changePercent ?? 0)
+                          );
                         }}
                         className="border-white/10 text-slate-200 hover:bg-white/5"
                       >
@@ -947,11 +965,22 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                             variant="primary"
                             onClick={() => {
                               if (currentCropRecord) {
-                                setCurrentCropRecord({
+                                const updatedRecord = {
                                   ...currentCropRecord,
                                   market: mandi.mandiName,
                                   modalPrice: mandi.modalPrice
-                                });
+                                };
+                                setCurrentCropRecord(updatedRecord);
+                                setCustomPriceScenario(mandi.modalPrice);
+                                const tons = yieldResult?.totalProductionTons ?? defaultTons;
+                                setRevenueEstimate(
+                                  cropPriceService.calculateRevenue(
+                                    updatedRecord.crop,
+                                    tons,
+                                    mandi.modalPrice,
+                                    updatedRecord.changePercent ?? 0
+                                  )
+                                );
                                 setActiveSegment('prices');
                               }
                             }}
@@ -1134,18 +1163,22 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
 
                 <form onSubmit={handleSaveAlert} className="space-y-3 text-xs">
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Crop</label>
+                    <label htmlFor="price-alert-crop" className="block text-slate-300 font-semibold mb-1">Crop</label>
                     <input
+                      id="price-alert-crop"
+                      name="crop"
                       type="text"
                       disabled
-                      value={selectedCrop}
+                      value={activeCrop}
                       className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl text-slate-200 font-bold"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Condition Trigger</label>
+                    <label htmlFor="price-alert-condition" className="block text-slate-300 font-semibold mb-1">Condition Trigger</label>
                     <select
+                      id="price-alert-condition"
+                      name="condition"
                       value={alertCondition}
                       onChange={(e) => setAlertCondition(e.target.value as 'above' | 'below')}
                       className="w-full px-3 py-2 bg-slate-950/80 border border-white/10 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
@@ -1156,8 +1189,10 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-slate-300 font-semibold mb-1">Target Price (₹/qtl)</label>
+                    <label htmlFor="price-alert-target" className="block text-slate-300 font-semibold mb-1">Target Price (₹/qtl)</label>
                     <input
+                      id="price-alert-target"
+                      name="targetPrice"
                       type="number"
                       required
                       value={alertTargetPrice}
@@ -1214,15 +1249,25 @@ export const CropPriceModule: React.FC<CropPriceModuleProps> = ({
 
                 <div className="space-y-3 text-xs text-slate-300 leading-relaxed">
                   <p>
-                    Based on current market rates at <strong className="text-white">{currentCropRecord?.market || 'Local APMC'}</strong> (<span className="text-emerald-400">₹{currentCropRecord?.modalPrice}/qtl</span>) and your predicted output of <strong className="text-white">{yieldResult?.totalProductionTons || 12.0} Tons</strong>:
+                    Based on current market rates at <strong className="text-white">{currentCropRecord?.market || 'Local APMC'}</strong> (<span className="text-emerald-400">₹{currentCropRecord?.modalPrice}/qtl</span>) and your predicted output of <strong className="text-white">{yieldResult?.totalProductionTons || defaultTons} Tons</strong>:
                   </p>
 
                   <div className="p-3.5 bg-slate-950/60 border border-white/10 rounded-xl space-y-2">
                     <div className="font-bold text-white">Key Recommendations:</div>
                     <ul className="list-disc pl-4 space-y-1 text-slate-300">
-                      <li>Current market prices are +1.8% above the 30-day average.</li>
-                      <li>Staggering sales across 2 batches post-harvest can mitigate price dip risks.</li>
-                      <li>Dry storage for 30 days may offer an estimated +5% price premium.</li>
+                      <li>
+                        {(() => {
+                          const avg30 = priceHistory.length > 0
+                            ? priceHistory.reduce((acc, pt) => acc + (pt.price || 0), 0) / priceHistory.length
+                            : (currentCropRecord?.modalPrice || 0);
+                          const modal = currentCropRecord?.modalPrice || avg30;
+                          const diffPct = avg30 > 0 ? ((modal - avg30) / avg30) * 100 : 0;
+                          const sign = diffPct >= 0 ? '+' : '';
+                          return `Current spot price is ${sign}${diffPct.toFixed(1)}% vs the ${priceHistory.length || 30}-day market average.`;
+                        })()}
+                      </li>
+                      <li>Staggering sales across 2 batches post-harvest can mitigate mandi arrival price dip risks.</li>
+                      <li>Safe dry grain storage helps avoid moisture-cut deductions at APMC procurement centers.</li>
                     </ul>
                   </div>
                 </div>

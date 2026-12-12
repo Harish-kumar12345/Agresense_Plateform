@@ -69,7 +69,7 @@ async function searchNominatim(keyword, lat, lon, radiusKm) {
 // Resolve category from place data
 // ---------------------------------------------------------------------------
 function resolveCategory(name = '', type = '', classTag = '') {
-  const n = name.toLowerCase();
+  const n = (typeof name === 'string' ? name : '').toLowerCase();
   if (n.includes('vigyan kendra') || n.includes('kvk')) return { category: 'KVK', categoryLabel: 'Krishi Vigyan Kendra' };
   if (n.includes('fertilizer') || n.includes('khad') || n.includes('iffco') || n.includes('kribhco')) return { category: 'FERTILIZER', categoryLabel: 'Fertilizer Shop' };
   if (n.includes('seed') || n.includes('beej') || n.includes('nursery')) return { category: 'SEEDS', categoryLabel: 'Seed Supplier' };
@@ -90,10 +90,11 @@ function servicesFor(category) {
 }
 
 function nominatimToCenter(place, idPrefix) {
-  const name = place.display_name.split(',')[0].trim();
+  const displayName = typeof place?.display_name === 'string' ? place.display_name : 'Agricultural Center';
+  const name = displayName.split(',')[0].trim();
   const addr = place.address || {};
   const { category, categoryLabel } = resolveCategory(
-    place.display_name, place.type, place.class
+    displayName, place.type, place.class
   );
 
   return {
@@ -107,7 +108,7 @@ function nominatimToCenter(place, idPrefix) {
       addr.suburb || addr.neighbourhood,
       addr.city || addr.town || addr.village,
       addr.state_district || addr.county
-    ].filter(Boolean).join(', ') || place.display_name.split(',').slice(1, 4).join(',').trim(),
+    ].filter(Boolean).join(', ') || displayName.split(',').slice(1, 4).join(',').trim(),
     district: addr.county || addr.state_district || addr.city || addr.town || '',
     state: addr.state || 'India',
     pincode: addr.postcode || '',
@@ -139,7 +140,12 @@ function checkIsOpenNow(workingHoursStr) {
 // ---------------------------------------------------------------------------
 router.get('/', async (req, res) => {
   try {
-    const { latitude, longitude, category = 'ALL', search = '', radius = 50 } = req.query;
+    const strParam = (val, def = '') => (typeof val === 'string' ? val.trim() : def);
+    const latitude = strParam(req.query.latitude, '');
+    const longitude = strParam(req.query.longitude, '');
+    const category = strParam(req.query.category, 'ALL') || 'ALL';
+    const search = strParam(req.query.search, '');
+    const radius = strParam(req.query.radius, '50');
 
     if (!latitude || !longitude) {
       return res.status(400).json({ success: false, error: 'latitude and longitude are required' });
@@ -147,9 +153,9 @@ router.get('/', async (req, res) => {
 
     const userLat = parseFloat(latitude);
     const userLon = parseFloat(longitude);
-    const radiusKm = Math.min(Math.max(parseInt(radius) || 50, 10), 100);
+    const radiusKm = Math.min(Math.max(parseInt(radius, 10) || 50, 10), 100);
 
-    if (isNaN(userLat) || isNaN(userLon)) {
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLon) || Math.abs(userLat) > 90 || Math.abs(userLon) > 180) {
       return res.status(400).json({ success: false, error: 'Invalid coordinates' });
     }
 
@@ -213,13 +219,13 @@ router.get('/', async (req, res) => {
     }
 
     // 8. Search filter
-    if (search && search.trim()) {
-      const q = search.toLowerCase().trim();
+    if (search) {
+      const q = search.toLowerCase();
       processed = processed.filter(c =>
-        c.name.toLowerCase().includes(q) ||
-        c.address.toLowerCase().includes(q) ||
-        c.district.toLowerCase().includes(q) ||
-        c.services.some(s => s.toLowerCase().includes(q))
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.address || '').toLowerCase().includes(q) ||
+        (c.district || '').toLowerCase().includes(q) ||
+        (Array.isArray(c.services) && c.services.some(s => String(s).toLowerCase().includes(q)))
       );
     }
 
@@ -253,7 +259,10 @@ router.get('/', async (req, res) => {
 // ---------------------------------------------------------------------------
 router.get('/district/:districtName', async (req, res) => {
   try {
-    const { districtName } = req.params;
+    const districtName = typeof req.params.districtName === 'string' ? req.params.districtName.trim() : '';
+    if (!districtName) {
+      return res.status(400).json({ success: false, error: 'Valid districtName is required' });
+    }
 
     // Get coordinates for the district
     const geoRes = await axios.get('https://nominatim.openstreetmap.org/search', {
@@ -264,8 +273,12 @@ router.get('/district/:districtName', async (req, res) => {
 
     let lat = 20.5937, lon = 78.9629;
     if (geoRes.data?.[0]) {
-      lat = parseFloat(geoRes.data[0].lat);
-      lon = parseFloat(geoRes.data[0].lon);
+      const parsedLat = parseFloat(geoRes.data[0].lat);
+      const parsedLon = parseFloat(geoRes.data[0].lon);
+      if (Number.isFinite(parsedLat) && Number.isFinite(parsedLon)) {
+        lat = parsedLat;
+        lon = parsedLon;
+      }
     }
 
     const results = await searchNominatim('Krishi Bhavan Agriculture office', lat, lon, 40);

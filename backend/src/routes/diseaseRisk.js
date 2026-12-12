@@ -21,11 +21,11 @@ function calculateEpidemiologicalRisk(pathogen, temp, humidity, soilMoisture, N)
   const rhCritical = pathogen.optHumid;
   const rhSuitability = 1 / (1 + Math.exp(-0.16 * (humidity - (rhCritical - 5))));
 
-  // 3. Agronomic vulnerability modifiers (Excess Nitrogen succulent vegetative tissue & Soil Moisture)
+  // 3. Agronomic vulnerability modifiers (ICAR kg/ha Excess Nitrogen succulent tissue & Soil Moisture)
   let agronomicMultiplier = 1.0;
-  if (pathogen.highNPenalty && N > 80) {
-    // Excess succulent growth increases susceptibility to sucking pests & blast
-    agronomicMultiplier += Math.min(0.25, (N - 80) * 0.0035);
+  if (pathogen.highNPenalty && N > 560) {
+    // Excess Nitrogen (>560 kg/ha per ICAR) increases susceptibility to sucking pests & blast
+    agronomicMultiplier += Math.min(0.25, (N - 560) * 0.0015);
   }
   if (pathogen.moistPenalty && soilMoisture > 40) {
     // Saturated rhizosphere accelerates root rot, wilt, and damping-off
@@ -52,27 +52,25 @@ function calculateEpidemiologicalRisk(pathogen, temp, humidity, soilMoisture, N)
  */
 router.post('/predict-disease-risk', optionalAuth, (req, res) => {
   try {
-    const {
-      crop = 'Rice',
-      latitude = 28.6692,
-      longitude = 77.4538,
-      weatherData = {},
-      soilData = {},
-      gdd = 1450
-    } = req.body;
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const crop = typeof body.crop === 'string' && body.crop.trim() ? body.crop.trim() : 'Rice';
+    const weatherData = body.weatherData && typeof body.weatherData === 'object' ? body.weatherData : {};
+    const soilData = body.soilData && typeof body.soilData === 'object' ? body.soilData : {};
+    const gdd = Number.isFinite(Number(body.gdd)) ? Number(body.gdd) : 1450;
 
     const cropKey = Object.keys(CROP_PATHOGENS).find(
-      c => c.toLowerCase() === String(crop).toLowerCase() || String(crop).toLowerCase().includes(c.toLowerCase())
+      c => c.toLowerCase() === crop.toLowerCase() || crop.toLowerCase().includes(c.toLowerCase())
     ) || 'Rice';
     const pathogens = CROP_PATHOGENS[cropKey] || CROP_PATHOGENS.Rice;
 
-    // Feature extraction with safety fallbacks
-    const temp = Number(weatherData.temperature_c) || 27;
-    const humidity = Number(weatherData.relative_humidity) || 68;
-    const rain = Number(weatherData.precipitation_mm) || 2;
-    const soilMoisture = Number(soilData.moisture) || 35;
-    const ph = Number(soilData.ph) || 6.5;
-    const N = Number(soilData.nitrogen) || 70;
+    const numOr = (v, fb) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : fb;
+    // Feature extraction with zero-preserving finite fallbacks
+    const temp = numOr(weatherData.temperature_c, 27);
+    const humidity = numOr(weatherData.relative_humidity, 68);
+    const rain = numOr(weatherData.precipitation_mm, 2);
+    const soilMoisture = numOr(soilData.moisture, 35);
+    const ph = numOr(soilData.ph, 6.5);
+    const N = numOr(soilData.nitrogen, 190);
 
     // Evaluate individual pathogen risks using ICAR-NCIPM epidemiological suitability models
     const individualRisks = pathogens.map(p => 
@@ -109,8 +107,8 @@ router.post('/predict-disease-risk', optionalAuth, (req, res) => {
       },
       {
         factor: 'Soil Aeration & Nitrogen Level',
-        impact: N > 85 ? 'Elevated Vegetative Vulnerability' : 'Optimal Soil Health',
-        description: `Soil Nitrogen is ${N} kg/ha. ${N > 85 ? 'Excess succulent foliar growth increases pest and pathogen attraction.' : 'Balanced soil nutrition helps maintain plant cellular defense.'}`
+        impact: N > 560 ? 'Elevated Vegetative Vulnerability' : N < 280 ? 'Low Soil Nitrogen' : 'Optimal Soil Health',
+        description: `Soil Nitrogen is ${N} kg/ha. ${N > 560 ? 'Excess succulent foliar growth (>560 kg/ha) increases pest and pathogen attraction.' : N < 280 ? 'Low soil nitrogen (<280 kg/ha); apply balanced split-dose fertilization to maintain crop vigor.' : 'Balanced soil nutrition (280–560 kg/ha) helps maintain plant cellular defense.'}`
       }
     ];
 
@@ -176,14 +174,29 @@ const mlClient = require('../services/mlClient');
 
 router.post('/disease-detect-local', optionalAuth, async (req, res) => {
   try {
-    const { imageBase64, imagePath } = req.body;
-    if (!imageBase64 && !imagePath) {
+    const { imageBase64 } = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof imageBase64 !== 'string' || !imageBase64.trim() || imageBase64.length > 14 * 1024 * 1024) {
       return res.status(400).json({
         success: false,
-        error: 'imageBase64 or imagePath is required'
+        error: 'Valid base64 imageBase64 (under 10MB) is required'
       });
     }
-    const result = await mlClient.predictDiseaseLocal(imageBase64 || imagePath);
+    const trimmed = imageBase64.trim();
+    if (trimmed.startsWith('data:') && !/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(trimmed)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Unsupported image MIME type'
+      });
+    }
+    const cleanB64 = trimmed.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, '');
+    const decoded = Buffer.from(cleanB64, 'base64');
+    if (!decoded || decoded.length === 0 || decoded.length > 10 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        error: 'Decoded image must be non-empty and under 10MB'
+      });
+    }
+    const result = await mlClient.predictDiseaseLocal(decoded);
     res.json(result);
   } catch (error) {
     console.error('Local Disease Detection Error:', error);

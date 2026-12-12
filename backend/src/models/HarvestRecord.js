@@ -9,7 +9,13 @@ const harvestRecordSchema = new mongoose.Schema({
   },
   farm_id: {
     type: String,
-    default: 'default_farm'
+    default: 'default_farm',
+    index: true
+  },
+  userId: {
+    type: String,
+    index: true,
+    default: null
   },
   field_name: {
     type: String,

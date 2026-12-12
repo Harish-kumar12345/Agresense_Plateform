@@ -8,10 +8,12 @@ const { getDistrictSoilFallback, fetchSoilData } = require('../services/realData
  */
 router.get('/district-profile', (req, res) => {
   try {
-    const lat = req.query.lat ? parseFloat(req.query.lat) : null;
-    const lon = req.query.lon ? parseFloat(req.query.lon) : null;
-    const state = req.query.state || null;
-    const district = req.query.district || null;
+    const rawLat = typeof req.query.lat === 'string' ? parseFloat(req.query.lat) : NaN;
+    const rawLon = typeof req.query.lon === 'string' ? parseFloat(req.query.lon) : NaN;
+    const lat = Number.isFinite(rawLat) ? rawLat : null;
+    const lon = Number.isFinite(rawLon) ? rawLon : null;
+    const state = typeof req.query.state === 'string' && req.query.state.trim() ? req.query.state.trim() : null;
+    const district = typeof req.query.district === 'string' && req.query.district.trim() ? req.query.district.trim() : null;
 
     const profile = getDistrictSoilFallback(lat, lon, state, district);
 
@@ -35,29 +37,28 @@ const ICAR_STCR = require('../data/icar_stcr_fertilizer_recommendations.json');
  */
 router.post('/recommend-fertilizer', (req, res) => {
   try {
-    const {
-      crop = 'Rice',
-      nitrogen = 180,
-      phosphorus = 25,
-      potassium = 200,
-      ph = 7.2,
-      area_hectares = 1.0,
-      target_yield_tha = null,
-      soil_type = 'Alluvial Loam'
-    } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const cropStr = typeof body.crop === 'string' && body.crop.trim() ? body.crop.trim() : 'Rice';
+    const soilTypeStr = typeof body.soil_type === 'string' && body.soil_type.trim() ? body.soil_type.trim() : 'Alluvial Loam';
+    const nNum = Number.isFinite(Number(body.nitrogen)) ? Math.max(0, Number(body.nitrogen)) : 180;
+    const pNum = Number.isFinite(Number(body.phosphorus)) ? Math.max(0, Number(body.phosphorus)) : 25;
+    const kNum = Number.isFinite(Number(body.potassium)) ? Math.max(0, Number(body.potassium)) : 200;
+    const phNum = Number.isFinite(Number(body.ph)) ? Math.min(14, Math.max(0, Number(body.ph))) : 7.2;
+    const area = Number.isFinite(Number(body.area_hectares)) ? Math.max(0.1, Number(body.area_hectares)) : 1.0;
 
     const cropKey = Object.keys(ICAR_STCR.crops).find(
-      c => c.toLowerCase() === String(crop).toLowerCase() || String(crop).toLowerCase().includes(c.toLowerCase())
+      c => c.toLowerCase() === cropStr.toLowerCase() || cropStr.toLowerCase().includes(c.toLowerCase())
     ) || 'Rice';
 
     const cropCfg = ICAR_STCR.crops[cropKey];
-    const targetYield = target_yield_tha ? Number(target_yield_tha) : cropCfg.default_target_yield_tha;
-    const area = Math.max(0.1, Number(area_hectares) || 1.0);
+    const targetYield = (body.target_yield_tha !== undefined && Number.isFinite(Number(body.target_yield_tha)) && Number(body.target_yield_tha) > 0)
+      ? Number(body.target_yield_tha)
+      : cropCfg.default_target_yield_tha;
 
     // 1. Calculate required elemental nutrients (kg/ha) using ICAR STCR Targeted Yield Equations
-    const N_req = Math.max(20, Math.round(cropCfg.stcr_coefficients.FN.target_mult * targetYield - cropCfg.stcr_coefficients.FN.soil_eff * Number(nitrogen)));
-    const P_req = Math.max(15, Math.round(cropCfg.stcr_coefficients.FP.target_mult * targetYield - cropCfg.stcr_coefficients.FP.soil_eff * Number(phosphorus)));
-    const K_req = Math.max(15, Math.round(cropCfg.stcr_coefficients.FK.target_mult * targetYield - cropCfg.stcr_coefficients.FK.soil_eff * Number(potassium)));
+    const N_req = Math.max(20, Math.round(cropCfg.stcr_coefficients.FN.target_mult * targetYield - cropCfg.stcr_coefficients.FN.soil_eff * nNum));
+    const P_req = Math.max(15, Math.round(cropCfg.stcr_coefficients.FP.target_mult * targetYield - cropCfg.stcr_coefficients.FP.soil_eff * pNum));
+    const K_req = Math.max(15, Math.round(cropCfg.stcr_coefficients.FK.target_mult * targetYield - cropCfg.stcr_coefficients.FK.soil_eff * kNum));
 
     // 2. Convert to commercial fertilizer bags
     // DAP (18% N, 46% P2O5) - 50 kg bag
@@ -81,12 +82,12 @@ router.post('/recommend-fertilizer', (req, res) => {
 
     // 4. pH Amendment Recommendation
     let phAmendment = 'Soil pH is in the optimal range (6.0 - 7.5). No chemical amendment required.';
-    if (ph < 6.0) {
-      const limeAmt = Math.round((6.5 - ph) * 400 * area);
-      phAmendment = `Acidic Soil (pH ${ph}). Apply approx. ${limeAmt} kg Agricultural Lime (CaCO₃) 2-3 weeks before sowing to improve nutrient availability.`;
-    } else if (ph > 8.0) {
-      const gypsumAmt = Math.round((ph - 7.8) * 1200 * area);
-      phAmendment = `Alkaline Soil (pH ${ph}). Apply approx. ${gypsumAmt} kg Agricultural Gypsum (CaSO₄·2H₂O) followed by leaching to correct sodicity.`;
+    if (phNum < 6.0) {
+      const limeAmt = Math.round((6.5 - phNum) * 400 * area);
+      phAmendment = `Acidic Soil (pH ${phNum}). Apply approx. ${limeAmt} kg Agricultural Lime (CaCO₃) 2-3 weeks before sowing to improve nutrient availability.`;
+    } else if (phNum > 8.0) {
+      const gypsumAmt = Math.round((phNum - 7.8) * 1200 * area);
+      phAmendment = `Alkaline Soil (pH ${phNum}). Apply approx. ${gypsumAmt} kg Agricultural Gypsum (CaSO₄·2H₂O) followed by leaching to correct sodicity.`;
     }
 
     res.json({
@@ -94,7 +95,7 @@ router.post('/recommend-fertilizer', (req, res) => {
       crop: cropCfg.name,
       targetYieldTha: targetYield,
       farmAreaHectares: area,
-      soilHealthInput: { nitrogen, phosphorus, potassium, ph, soil_type },
+      soilHealthInput: { nitrogen: nNum, phosphorus: pNum, potassium: kNum, ph: phNum, soil_type: soilTypeStr },
       recommendedNutrientsPerHectare: {
         N_kgha: N_req,
         P2O5_kgha: P_req,

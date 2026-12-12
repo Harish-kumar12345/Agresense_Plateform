@@ -68,7 +68,7 @@ export interface FarmAnalyticsData {
   harvestReadiness: {
     expectedHarvestDate: string;
     harvestWindow: string;
-    readinessStatus: 'Not Ready' | 'Approaching' | 'Ready';
+    readinessStatus: 'Not Ready' | 'Approaching' | 'Harvest Ready' | 'Ready';
     daysToHarvest: number;
   };
   lastUpdated: string;
@@ -91,13 +91,14 @@ class AnalyticsService {
     const crop = farm?.crop || cropName || 'Rice (Paddy)';
     const areaHa = farm?.area_hectares || 1.5;
 
-    // 2. Fetch live Weather, Soil, Yield, Activities, and Inventory Logs in parallel
-    const [wxRes, soilRes, yieldRes, actRes, logsRes] = await Promise.allSettled([
+    // 2. Fetch live Weather, Soil, Yield, Activities, Harvest Records, and Inventory Logs in parallel
+    const [wxRes, soilRes, yieldRes, actRes, logsRes, harvestRes] = await Promise.allSettled([
       weatherService.getLiveWeatherData(lat, lon, crop, farmName),
       soilService.getSoilAnalysis(lat, lon, farm?.farm_id || 'primary_farm', crop),
       yieldService.predictYieldAuto({ crop, farm_area_ha: areaHa, latitude: lat, longitude: lon }),
       farmActivityService.getActivities(farm?.farm_id, crop),
-      inventoryService.getApplicationLogs()
+      inventoryService.getApplicationLogs(),
+      farmActivityService.getHarvestRecords(farm?.farm_id, crop)
     ]);
 
     const liveWeather = wxRes.status === 'fulfilled' ? wxRes.value : null;
@@ -105,6 +106,8 @@ class AnalyticsService {
     const yieldResult: YieldPredictionResult | null = yieldRes.status === 'fulfilled' ? yieldRes.value : null;
     const liveActivities = actRes.status === 'fulfilled' ? actRes.value : [];
     const liveAppLogs = logsRes.status === 'fulfilled' ? logsRes.value : [];
+    const harvestRecords = harvestRes.status === 'fulfilled' ? harvestRes.value : [];
+    const savedHarvest = harvestRecords.find(r => (!farm?.farm_id || r.farm_id === farm.farm_id) && (!crop || r.crop?.toLowerCase() === crop.toLowerCase())) || harvestRecords[0] || null;
 
     const predictedYield = yieldResult?.predictedYieldPerHectare || yieldResult?.predicted_yield_tha || 2.8;
     const totalProduction = yieldResult?.totalProductionTons || yieldResult?.expected_production_tons || Math.round(predictedYield * areaHa * 10) / 10;
@@ -153,80 +156,94 @@ class AnalyticsService {
     const estimatedRevenueRs = Math.round(totalProduction * 10 * modalPrice);
     const estimatedRevenueLakhs = Math.round((estimatedRevenueRs / 100000) * 100) / 100;
 
-    // 5. GDD & Harvest Stage Data (using authentic crop duration registry)
+    // 5. GDD & Harvest Stage Data synchronized with HarvestManagement live plan & activities
     let growthStageProgress: any = {};
     try {
-      const durationInfo = lookupCropDuration(crop);
-      const cropDurationDays = durationInfo.durationDays;
+      const sowingAct = liveActivities.find((a: any) =>
+        a.activity_type === 'Sowing' &&
+        (!farm?.farm_id || a.farm_id === farm.farm_id) &&
+        (!crop || a.crop?.toLowerCase() === crop.toLowerCase())
+      );
+      const sowingDateValue = savedHarvest?.sowing_date || sowingAct?.date;
+      const livePlan = await farmActivityService.getLiveHarvestPlan({
+        farm_id: farm?.farm_id,
+        farm_name: farmName,
+        crop,
+        area_hectares: areaHa,
+        latitude: lat,
+        longitude: lon,
+        sowing_date: sowingDateValue || undefined,
+        manual_harvest_date: savedHarvest?.manual_harvest_date || undefined,
+        activities: liveActivities
+      });
 
-      // Check if user has a real Sowing activity in local storage or farm data
-      let sowingDate = new Date();
-      try {
-        const storedActs = localStorage.getItem('agrisense_farm_activities');
-        if (storedActs) {
-          const parsed = JSON.parse(storedActs);
-          const sowingAct = parsed.find((a: any) =>
-            a.activity_type === 'Sowing' &&
-            (!farm?.farm_id || a.farm_id === farm.farm_id) &&
-            (!crop || a.crop?.toLowerCase() === crop.toLowerCase())
-          );
-          if (sowingAct && sowingAct.date) {
-            sowingDate = new Date(sowingAct.date);
-          }
-        }
-      } catch (e) {}
-
-      const now = new Date();
-      const daysSinceSowing = Math.max(0, Math.floor((now.getTime() - sowingDate.getTime()) / 86400000));
-      const expectedHarvestDate = new Date(sowingDate.getTime() + cropDurationDays * 86400000);
-      const daysToHarvest = Math.max(0, Math.ceil((expectedHarvestDate.getTime() - now.getTime()) / 86400000));
-      const progressPct = Math.min(100, Math.max(0, Math.round((daysSinceSowing / cropDurationDays) * 100)));
-      const stage = getPhenologicalStage(progressPct, durationInfo.stages);
-      
-      const winStart = new Date(expectedHarvestDate.getTime() - (progressPct >= 100 ? 2 : 5) * 86400000);
-      const winEnd = new Date(expectedHarvestDate.getTime() + (progressPct >= 100 ? 5 : 10) * 86400000);
-      const harvestWindow = `${winStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${winEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+      const targetDateRaw = savedHarvest?.manual_harvest_date || savedHarvest?.expected_harvest_date || livePlan.expected_harvest_date;
+      const parsedTargetDate = targetDateRaw ? new Date(targetDateRaw) : new Date(Date.now() + 105 * 86400000);
+      const formattedHarvestDate = !isNaN(parsedTargetDate.getTime())
+        ? parsedTargetDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+        : 'TBD';
+      const daysToHarvest = !isNaN(parsedTargetDate.getTime())
+        ? Math.max(0, Math.ceil((parsedTargetDate.getTime() - Date.now()) / 86400000))
+        : livePlan.days_to_harvest;
 
       growthStageProgress = {
-        currentGdd: Math.round(18 * daysSinceSowing),
-        targetGdd: 1500,
-        stage,
-        progressPct,
+        currentGdd: livePlan.gdd_accumulated ?? savedHarvest?.current_gdd ?? 0,
+        targetGdd: livePlan.gdd_threshold || 1500,
+        stage: savedHarvest?.growth_stage || livePlan.growth_stage || 'Vegetative',
+        progressPct: livePlan.gdd_percentage ?? 0,
         daysToHarvest,
-        expectedHarvestDate: expectedHarvestDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        harvestWindow
+        expectedHarvestDate: formattedHarvestDate,
+        harvestWindow: savedHarvest?.harvest_window || livePlan.harvest_window || 'Estimated',
+        status: savedHarvest?.status || livePlan.status || 'Not Ready'
       };
     } catch (gddErr) {
       console.warn('GDD calculation fallback:', gddErr);
-      const defaultExp = new Date(Date.now() + 105 * 86400000);
+      const durationInfo = lookupCropDuration(crop);
+      const cropDurationDays = durationInfo.durationDays;
+      const sowingAct = liveActivities.find((a: any) => a.activity_type === 'Sowing');
+      const sowingDate = sowingAct?.date ? new Date(sowingAct.date) : new Date();
+      const daysSinceSowing = Math.max(0, Math.floor((Date.now() - sowingDate.getTime()) / 86400000));
+      const expectedHarvestDate = new Date(sowingDate.getTime() + cropDurationDays * 86400000);
+      const progressPct = Math.min(100, Math.max(0, Math.round((daysSinceSowing / cropDurationDays) * 100)));
       growthStageProgress = {
-        currentGdd: 0,
+        currentGdd: Math.round(18 * daysSinceSowing),
         targetGdd: 1500,
-        stage: 'Germination & Emergence',
-        progressPct: 0,
-        daysToHarvest: 105,
-        expectedHarvestDate: defaultExp.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        harvestWindow: 'Estimated'
+        stage: getPhenologicalStage(progressPct, durationInfo.stages),
+        progressPct,
+        daysToHarvest: Math.max(0, Math.ceil((expectedHarvestDate.getTime() - Date.now()) / 86400000)),
+        expectedHarvestDate: expectedHarvestDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        harvestWindow: 'Estimated',
+        status: progressPct >= 90 ? 'Harvest Ready' : progressPct >= 70 ? 'Approaching' : 'Not Ready'
       };
     }
 
-    // 6. Check Historical Benchmark Data
-    // We check if actual historical records exist in localStorage/DB
+    // 6. Check Historical Benchmark Data (from user records or authentic DES yieldSeries)
     const savedHistorical = localStorage.getItem(`agrisense_history_${farm?.farm_id || 'default'}`);
-    const hasHistoricalData = !!savedHistorical;
-
-    let historicalSeasons = [
-      { season: 'Kharif 2024', year: 2024, actualYield: 2.65, predictedYield: 2.70 },
-      { season: 'Rabi 2024', year: 2024, actualYield: 2.80, predictedYield: 2.85 },
-      { season: 'Kharif 2025', year: 2025, actualYield: 2.75, predictedYield: 2.80 },
-      { season: 'Current Season', year: 2026, actualYield: predictedYield, predictedYield: predictedYield }
-    ];
+    let hasHistoricalData = !!savedHistorical;
+    let historicalSeasons: { season: string; year: number; actualYield: number; predictedYield: number }[] = [];
 
     if (savedHistorical) {
       try {
         const parsed = JSON.parse(savedHistorical);
         if (Array.isArray(parsed)) historicalSeasons = parsed;
       } catch (e) {}
+    }
+
+    if (historicalSeasons.length === 0 && Array.isArray((yieldResult as any)?.historicalSeries) && (yieldResult as any).historicalSeries.length > 0) {
+      hasHistoricalData = true;
+      historicalSeasons = (yieldResult as any).historicalSeries.map((pt: any) => {
+        const yrNum = parseInt(String(pt.year), 10) || new Date().getFullYear();
+        return {
+          season: String(pt.year),
+          year: yrNum,
+          actualYield: Number(pt.yield) || predictedYield,
+          predictedYield
+        };
+      });
+    } else if (historicalSeasons.length === 0) {
+      historicalSeasons = [
+        { season: `${new Date().getFullYear()} Forecast`, year: new Date().getFullYear(), actualYield: predictedYield, predictedYield }
+      ];
     }
 
     // 7. Weather Trend Data from live Open-Meteo 7-day forecast
@@ -301,10 +318,10 @@ class AnalyticsService {
       },
       soilHealth: soilHealthData,
       gddProgress: {
-        accumulatedGdd: growthStageProgress.currentGdd || 1450,
+        accumulatedGdd: (growthStageProgress.currentGdd > 0 ? growthStageProgress.currentGdd : (yieldResult as any)?.validatedFeatures?.gdd) ?? 0,
         targetGdd: growthStageProgress.targetGdd || 1800,
-        growthStage: growthStageProgress.stage || 'Ripening / Grain Filling',
-        progressPct: growthStageProgress.progressPct || 80
+        growthStage: growthStageProgress.stage || 'Vegetative',
+        progressPct: growthStageProgress.progressPct ?? 0
       },
       diseaseRiskTrajectory: {
         overallRiskScore,
@@ -328,7 +345,7 @@ class AnalyticsService {
       harvestReadiness: {
         expectedHarvestDate: growthStageProgress.expectedHarvestDate,
         harvestWindow: growthStageProgress.harvestWindow || 'Expected Window',
-        readinessStatus: growthStageProgress.progressPct >= 90 ? 'Ready' : growthStageProgress.progressPct >= 70 ? 'Approaching' : 'Not Ready',
+        readinessStatus: growthStageProgress.status || (growthStageProgress.progressPct >= 90 ? 'Harvest Ready' : growthStageProgress.progressPct >= 70 ? 'Approaching' : 'Not Ready'),
         daysToHarvest: growthStageProgress.daysToHarvest
       },
       lastUpdated: new Date().toISOString()

@@ -538,11 +538,11 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
         </div>
 
         {/* Officer Sub-Navigation Tabs */}
-        <div className="flex items-center gap-2 mt-6 pt-4 border-t border-white/10 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-2 mt-6 pt-4 border-t border-white/10">
           <button
             type="button"
             onClick={() => setActiveTab('gis_farms')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeTab === 'gis_farms'
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
                 : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
@@ -1266,8 +1266,10 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                   <form onSubmit={handleBroadcastAlert} className="space-y-4 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-slate-300 font-semibold mb-1">Target District</label>
+                        <label htmlFor="bc-district" className="block text-slate-300 font-semibold mb-1">Target District</label>
                         <select
+                          id="bc-district"
+                          name="district"
                           value={broadcastDistrict}
                           onChange={(e) => setBroadcastDistrict(e.target.value)}
                           className="w-full px-3 py-2 bg-slate-900 border border-slate-700/80 rounded-xl text-white outline-none focus:border-amber-500"
@@ -1280,8 +1282,10 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                       </div>
 
                       <div>
-                        <label className="block text-slate-300 font-semibold mb-1">Alert Severity</label>
+                        <label htmlFor="bc-severity" className="block text-slate-300 font-semibold mb-1">Alert Severity</label>
                         <select
+                          id="bc-severity"
+                          name="severity"
                           value={broadcastSeverity}
                           onChange={(e) => setBroadcastSeverity(e.target.value as any)}
                           className="w-full px-3 py-2 bg-slate-900 border border-slate-700/80 rounded-xl text-white outline-none focus:border-amber-500"
@@ -1295,8 +1299,10 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Advisory Title</label>
+                      <label htmlFor="bc-title" className="block text-slate-300 font-semibold mb-1">Advisory Title</label>
                       <input
+                        id="bc-title"
+                        name="title"
                         type="text"
                         placeholder="e.g. Flash Flood Alert & Waterlogging Prevention Notice"
                         value={broadcastTitle}
@@ -1307,8 +1313,10 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Detailed Field Message</label>
+                      <label htmlFor="bc-message" className="block text-slate-300 font-semibold mb-1">Detailed Field Message</label>
                       <textarea
+                        id="bc-message"
+                        name="message"
                         rows={3}
                         placeholder="Provide clear instructions on agronomic measures, spray restrictions, or drainage actions..."
                         value={broadcastMessage}
@@ -1319,8 +1327,10 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                     </div>
 
                     <div>
-                      <label className="block text-slate-300 font-semibold mb-1">Action Recommendation (Short Summary)</label>
+                      <label htmlFor="bc-recommendation" className="block text-slate-300 font-semibold mb-1">Action Recommendation (Short Summary)</label>
                       <input
+                        id="bc-recommendation"
+                        name="actionRecommendation"
                         type="text"
                         placeholder="e.g. Open farm drainage channels within 12 hours. Do not apply foliar fertilizer."
                         value={broadcastRecommendation}
@@ -1430,7 +1440,7 @@ export const OfficerDashboard = ({ token, onLogout }: { token: string; onLogout:
                     </h4>
                     <p><span className="font-semibold text-slate-400">Soil Type:</span> <span className="text-slate-200 font-semibold">{inspectingFarm.soil_type} (pH: {inspectingFarm.ph})</span></p>
                     <p><span className="font-semibold text-slate-400">Soil Moisture:</span> <span className="text-slate-200">{inspectingFarm.soil_moisture}%</span></p>
-                    <p><span className="font-semibold text-slate-400">NPK Levels:</span> <span className="text-slate-200 font-mono">N: {inspectingFarm.nitrogen}%, P: {inspectingFarm.phosphorus}%, K: {inspectingFarm.potassium}%</span></p>
+                    <p><span className="font-semibold text-slate-400">NPK Levels:</span> <span className="text-slate-200 font-mono">N: {inspectingFarm.nitrogen} kg/ha, P: {inspectingFarm.phosphorus} kg/ha, K: {inspectingFarm.potassium} kg/ha</span></p>
                   </div>
 
                   {/* AI Yield & Risk Assessment */}

@@ -2,7 +2,23 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const { FarmActivity } = require('../models/FarmActivity');
-const { requireAuth, optionalAuth } = require('../middleware/auth');
+const { Farm } = require('../models/Farm');
+const { requireAuth } = require('../middleware/auth');
+
+const VALID_ACTIVITY_TYPES = [
+  'Sowing', 'Irrigation', 'Fertilization', 'Pesticide Application',
+  'Weeding', 'Disease Inspection', 'Harvesting'
+];
+
+async function verifyFarmOwnership(farmId, user) {
+  if (!farmId || typeof farmId !== 'string' || user?.role === 'officer') return true;
+  if (mongoose.connection.readyState !== 1) return true;
+  const farm = await Farm.findOne({ farm_id: farmId.trim() }).select('farmer_id').lean();
+  if (farm && farm.farmer_id && String(farm.farmer_id) !== String(user.sub)) {
+    return false;
+  }
+  return true;
+}
 
 const path = require('path');
 const fs = require('fs');
@@ -101,26 +117,79 @@ const formatActivity = (act) => ({
   createdAt: act.createdAt ? new Date(act.createdAt).toISOString() : new Date().toISOString()
 });
 
-// GET /api/farm-activities - Get activity history
-router.get('/', optionalAuth, async (req, res) => {
+/**
+ * GET /api/farm-activities/guidelines
+ * Fetch official ICAR Package of Practices agronomic guidelines (seed rates, fertilizer schedules, irrigation)
+ * Placed before parameterized /:id routes.
+ */
+router.get('/guidelines', (req, res) => {
+  try {
+    const { crop } = req.query;
+    if (crop !== undefined && typeof crop !== 'string') {
+      return res.status(400).json({ success: false, message: 'crop query parameter must be a string' });
+    }
+    if (crop && crop.trim()) {
+      const cleanCrop = crop.trim().toLowerCase();
+      const matchedKey = Object.keys(icarGuidelines).find(k => k.toLowerCase() === cleanCrop);
+      if (matchedKey) {
+        return res.json({
+          success: true,
+          crop: matchedKey,
+          authority: 'Indian Council of Agricultural Research (ICAR)',
+          guidelines: icarGuidelines[matchedKey]
+        });
+      }
+      return res.status(404).json({
+        success: false,
+        message: `No specific ICAR guidelines found for crop: ${crop.trim()}`,
+        availableCrops: Object.keys(icarGuidelines)
+      });
+    }
+
+    return res.json({
+      success: true,
+      authority: 'Indian Council of Agricultural Research (ICAR)',
+      availableCrops: Object.keys(icarGuidelines),
+      guidelines: icarGuidelines
+    });
+  } catch (error) {
+    console.error('Error fetching ICAR guidelines:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// GET /api/farm-activities - Get activity history scoped to authenticated user
+router.get('/', requireAuth, async (req, res) => {
   try {
     const { farm_id, crop, activity_type } = req.query;
+    if (
+      (farm_id !== undefined && typeof farm_id !== 'string') ||
+      (crop !== undefined && typeof crop !== 'string') ||
+      (activity_type !== undefined && typeof activity_type !== 'string')
+    ) {
+      return res.status(400).json({ success: false, error: 'Query parameters must be strings' });
+    }
+
+    const cleanFarmId = typeof farm_id === 'string' && farm_id.trim() ? farm_id.trim() : undefined;
+    const cleanCrop = typeof crop === 'string' && crop.trim() ? crop.trim() : undefined;
+    const cleanType = typeof activity_type === 'string' && activity_type.trim() ? activity_type.trim() : undefined;
+    const isOfficer = req.user.role === 'officer';
+
+    if (!(await verifyFarmOwnership(cleanFarmId, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to this farm activity log' });
+    }
 
     if (mongoose.connection.readyState === 1) {
       const filter = {};
-      if (farm_id) filter.farm_id = farm_id;
-      if (crop) {
-        const escCrop = String(crop).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!isOfficer) {
+        filter.userId = String(req.user.sub);
+      }
+      if (cleanFarmId) filter.farm_id = cleanFarmId;
+      if (cleanCrop) {
+        const escCrop = cleanCrop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         filter.crop = new RegExp('^' + escCrop + '$', 'i');
       }
-      if (activity_type) filter.activity_type = activity_type;
-      if (req.user?.sub && req.user?.role !== 'officer') {
-        filter.$or = [
-          { userId: req.user.sub },
-          { userId: 'default_farmer' },
-          { userId: { $exists: false } }
-        ];
-      }
+      if (cleanType) filter.activity_type = cleanType;
 
       const activities = await FarmActivity.find(filter).sort({ date: -1 }).lean();
       return res.json({ success: true, count: activities.length, data: activities });
@@ -128,12 +197,14 @@ router.get('/', optionalAuth, async (req, res) => {
 
     // In-memory fallback
     let list = [...inMemoryActivities];
-    if (farm_id) {
-      const isDemoFarm = ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(farm_id);
-      list = list.filter(a => a.farm_id === farm_id || (isDemoFarm && ['farm_demo_1', 'farm_demo_ghaziabad', 'default_farm'].includes(a.farm_id)));
+    if (!isOfficer) {
+      list = list.filter(a => a.userId === String(req.user.sub));
     }
-    if (crop) list = list.filter(a => a.crop.toLowerCase() === crop.toLowerCase());
-    if (activity_type) list = list.filter(a => a.activity_type === activity_type);
+    if (cleanFarmId) {
+      list = list.filter(a => a.farm_id === cleanFarmId);
+    }
+    if (cleanCrop) list = list.filter(a => typeof a.crop === 'string' && a.crop.toLowerCase() === cleanCrop.toLowerCase());
+    if (cleanType) list = list.filter(a => a.activity_type === cleanType);
 
     list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     return res.json({ success: true, count: list.length, data: list, fallback: true });
@@ -157,36 +228,49 @@ router.post('/', requireAuth, async (req, res) => {
       notes = ''
     } = req.body || {};
 
-    const validTypes = ['Sowing', 'Irrigation', 'Fertilization', 'Pesticide Application', 'Weeding', 'Disease Inspection', 'Harvesting'];
-
-    if (!crop || !activity_type) {
+    if (
+      typeof crop !== 'string' || !crop.trim() ||
+      typeof activity_type !== 'string' || !activity_type.trim()
+    ) {
       return res.status(400).json({
         success: false,
-        error: 'Missing required fields: crop, activity_type'
+        error: 'Valid string fields crop and activity_type are required'
       });
     }
 
-    if (!validTypes.includes(activity_type)) {
+    if (!VALID_ACTIVITY_TYPES.includes(activity_type)) {
       return res.status(400).json({
         success: false,
-        error: `Invalid activity_type. Must be one of: ${validTypes.join(', ')}`
+        error: `Invalid activity_type. Must be one of: ${VALID_ACTIVITY_TYPES.join(', ')}`
       });
+    }
+
+    const safeFarmId = typeof farm_id === 'string' && farm_id.trim() ? farm_id.trim() : 'default_farm';
+    if (!(await verifyFarmOwnership(safeFarmId, req.user))) {
+      return res.status(403).json({ success: false, error: 'Access denied to log activity for this farm' });
+    }
+
+    let validDate = new Date();
+    if (date !== undefined && date !== null && date !== '') {
+      const parsedDate = new Date(date);
+      if (isNaN(parsedDate.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid date value' });
+      }
+      validDate = parsedDate;
     }
 
     const activityId = 'act_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-    const parsedDate = date ? new Date(date) : new Date();
-    const validDate = isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
 
     const newRecord = {
       activity_id: activityId,
-      farm_id: String(farm_id),
+      farm_id: safeFarmId,
       userId: String(req.user.sub),
-      field_name: String(field_name).trim(),
-      crop: String(crop).trim(),
+      field_name: typeof field_name === 'string' && field_name.trim() ? field_name.trim() : 'My Farm',
+      crop: crop.trim(),
       activity_type,
       date: validDate,
-      quantity_details: String(quantity_details).trim(),
-      notes: String(notes).trim(),
+      quantity_details: typeof quantity_details === 'string' ? quantity_details.trim() : '',
+      notes: typeof notes === 'string' ? notes.trim() : '',
       createdAt: new Date()
     };
 
@@ -198,14 +282,15 @@ router.post('/', requireAuth, async (req, res) => {
 
     // Fallback in-memory
     const formatted = formatActivity(newRecord);
+    formatted.userId = newRecord.userId;
     inMemoryActivities.unshift(formatted);
     return res.status(201).json({ success: true, message: 'Activity added successfully', data: formatted, fallback: true });
 
   } catch (error) {
     console.error('Error creating farm activity:', error);
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Failed to save farm activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message) 
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to save farm activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message)
     });
   }
 });
@@ -216,27 +301,63 @@ router.put('/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const { field_name, crop, activity_type, date, quantity_details, notes } = req.body || {};
     const isOfficer = req.user.role === 'officer';
+    const updates = {};
 
-    let validDate = undefined;
-    if (date) {
+    if (field_name !== undefined) {
+      if (typeof field_name !== 'string' || !field_name.trim()) {
+        return res.status(400).json({ success: false, error: 'field_name must be a non-empty string' });
+      }
+      updates.field_name = field_name.trim();
+    }
+    if (crop !== undefined) {
+      if (typeof crop !== 'string' || !crop.trim()) {
+        return res.status(400).json({ success: false, error: 'crop must be a non-empty string' });
+      }
+      updates.crop = crop.trim();
+    }
+    if (activity_type !== undefined) {
+      if (typeof activity_type !== 'string' || !VALID_ACTIVITY_TYPES.includes(activity_type)) {
+        return res.status(400).json({ success: false, error: `Invalid activity_type. Must be one of: ${VALID_ACTIVITY_TYPES.join(', ')}` });
+      }
+      updates.activity_type = activity_type;
+    }
+    if (date !== undefined) {
       const d = new Date(date);
-      if (!isNaN(d.getTime())) validDate = d;
+      if (isNaN(d.getTime())) {
+        return res.status(400).json({ success: false, error: 'Invalid date value' });
+      }
+      updates.date = d;
+    }
+    if (quantity_details !== undefined) {
+      if (typeof quantity_details !== 'string') {
+        return res.status(400).json({ success: false, error: 'quantity_details must be a string' });
+      }
+      updates.quantity_details = quantity_details.trim();
+    }
+    if (notes !== undefined) {
+      if (typeof notes !== 'string') {
+        return res.status(400).json({ success: false, error: 'notes must be a string' });
+      }
+      updates.notes = notes.trim();
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No valid updatable fields provided' });
     }
 
     if (mongoose.connection.readyState === 1) {
-      const idFilter = { $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] };
-      const query = isOfficer
-        ? idFilter
-        : {
-            $and: [
-              idFilter,
-              { $or: [{ userId: req.user.sub }, { userId: 'default_farmer' }, { userId: { $exists: false } }] }
-            ]
-          };
+      const idMatch = [{ activity_id: id }, ...(mongoose.Types.ObjectId.isValid(id) ? [{ _id: id }] : [])];
+      const existing = await FarmActivity.findOne({ $or: idMatch }).select('userId').lean();
+      if (!existing) {
+        return res.status(404).json({ success: false, error: 'Activity record not found' });
+      }
+      if (!isOfficer && String(existing.userId) !== String(req.user.sub)) {
+        return res.status(403).json({ success: false, error: 'Access denied to update this activity' });
+      }
       const updated = await FarmActivity.findOneAndUpdate(
-        query,
-        { $set: { ...(field_name && { field_name }), ...(crop && { crop }), ...(activity_type && { activity_type }), ...(validDate && { date: validDate }), ...(quantity_details !== undefined && { quantity_details }), ...(notes !== undefined && { notes }) } },
-        { new: true }
+        { $or: idMatch, ...(!isOfficer ? { userId: String(req.user.sub) } : {}) },
+        { $set: updates },
+        { new: true, runValidators: true }
       );
       if (!updated) {
         return res.status(404).json({ success: false, error: 'Activity record not found or access denied' });
@@ -250,25 +371,21 @@ router.put('/:id', requireAuth, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Activity record not found' });
     }
     const existingAct = inMemoryActivities[index];
-    if (!isOfficer && existingAct.userId && existingAct.userId !== req.user.sub && existingAct.userId !== 'default_farmer') {
+    if (!isOfficer && String(existingAct.userId) !== String(req.user.sub)) {
       return res.status(403).json({ success: false, error: 'Access denied to update this activity' });
     }
     inMemoryActivities[index] = {
       ...inMemoryActivities[index],
-      ...(field_name && { field_name }),
-      ...(crop && { crop }),
-      ...(activity_type && { activity_type }),
-      ...(validDate && { date: validDate.toISOString() }),
-      ...(quantity_details !== undefined && { quantity_details }),
-      ...(notes !== undefined && { notes })
+      ...updates,
+      ...(updates.date && { date: updates.date.toISOString() })
     };
     return res.json({ success: true, message: 'Activity updated successfully', data: inMemoryActivities[index], fallback: true });
 
   } catch (error) {
     console.error('Error updating farm activity:', error);
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Failed to update activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message) 
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to update activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message)
     });
   }
 });
@@ -280,16 +397,18 @@ router.delete('/:id', requireAuth, async (req, res) => {
     const isOfficer = req.user.role === 'officer';
 
     if (mongoose.connection.readyState === 1) {
-      const idFilter = { $or: [{ activity_id: id }, { _id: mongoose.Types.ObjectId.isValid(id) ? id : null }] };
-      const query = isOfficer
-        ? idFilter
-        : {
-            $and: [
-              idFilter,
-              { $or: [{ userId: req.user.sub }, { userId: 'default_farmer' }, { userId: { $exists: false } }] }
-            ]
-          };
-      const deleted = await FarmActivity.findOneAndDelete(query);
+      const idMatch = [{ activity_id: id }, ...(mongoose.Types.ObjectId.isValid(id) ? [{ _id: id }] : [])];
+      const existing = await FarmActivity.findOne({ $or: idMatch }).select('userId').lean();
+      if (!existing) {
+        return res.status(404).json({ success: false, error: 'Activity record not found' });
+      }
+      if (!isOfficer && String(existing.userId) !== String(req.user.sub)) {
+        return res.status(403).json({ success: false, error: 'Access denied to delete this activity' });
+      }
+      const deleted = await FarmActivity.findOneAndDelete({
+        $or: idMatch,
+        ...(!isOfficer ? { userId: String(req.user.sub) } : {})
+      });
       if (!deleted) {
         return res.status(404).json({ success: false, error: 'Activity record not found or access denied' });
       }
@@ -302,7 +421,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Activity record not found' });
     }
     const existingAct = inMemoryActivities[index];
-    if (!isOfficer && existingAct.userId && existingAct.userId !== req.user.sub && existingAct.userId !== 'default_farmer') {
+    if (!isOfficer && String(existingAct.userId) !== String(req.user.sub)) {
       return res.status(403).json({ success: false, error: 'Access denied to delete this activity' });
     }
     inMemoryActivities.splice(index, 1);
@@ -310,46 +429,10 @@ router.delete('/:id', requireAuth, async (req, res) => {
 
   } catch (error) {
     console.error('Error deleting activity:', error);
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Failed to delete activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message) 
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to delete activity' + (process.env.NODE_ENV === 'production' ? '' : ': ' + error.message)
     });
-  }
-});
-
-/**
- * GET /api/farm-activities/guidelines
- * Fetch official ICAR Package of Practices agronomic guidelines (seed rates, fertilizer schedules, irrigation)
- */
-router.get('/guidelines', (req, res) => {
-  try {
-    const { crop } = req.query;
-    if (crop) {
-      const matchedKey = Object.keys(icarGuidelines).find(k => k.toLowerCase() === crop.toLowerCase());
-      if (matchedKey) {
-        return res.json({
-          success: true,
-          crop: matchedKey,
-          authority: 'Indian Council of Agricultural Research (ICAR)',
-          guidelines: icarGuidelines[matchedKey]
-        });
-      }
-      return res.status(404).json({
-        success: false,
-        message: `No specific ICAR guidelines found for crop: ${crop}`,
-        availableCrops: Object.keys(icarGuidelines)
-      });
-    }
-
-    return res.json({
-      success: true,
-      authority: 'Indian Council of Agricultural Research (ICAR)',
-      availableCrops: Object.keys(icarGuidelines),
-      guidelines: icarGuidelines
-    });
-  } catch (error) {
-    console.error('Error fetching ICAR guidelines:', error);
-    return res.status(500).json({ success: false, message: error.message });
   }
 });
 

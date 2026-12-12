@@ -38,6 +38,7 @@ export type YieldPredictionResult = {
   predictedYieldPerHectare: number;
   totalProductionTons: number;
   confidenceScore: number;
+  confidenceLevel?: string;
   harvestWindow: string;
   featureImportance: FeatureImportance[];
   historicalSeries: HistoricalYieldData[];
@@ -78,9 +79,9 @@ export const yieldService = {
       humidity_pct: safe(payload.humidity_pct, 70),
       soil_moisture_pct: safe(payload.soil_moisture_pct, 35),
       soil_ph: safe(payload.soil_ph, 6.5),
-      soil_n: safe(payload.soil_n, 70),
-      soil_p: safe(payload.soil_p, 50),
-      soil_k: safe(payload.soil_k, 80),
+      soil_n: safe(payload.soil_n, 190),
+      soil_p: safe(payload.soil_p, 25),
+      soil_k: safe(payload.soil_k, 215),
       gdd: safe(payload.gdd, 1200),
       historical_yield_tha: safe(payload.historical_yield_tha, 0)
     };
@@ -182,9 +183,9 @@ export const yieldService = {
       humidity_pct: 70,
       soil_moisture_pct: 35,
       soil_ph: 6.5,
-      soil_n: 40,
+      soil_n: 190,
       soil_p: 25,
-      soil_k: 30,
+      soil_k: 215,
       gdd: 1200,
       historical_yield_tha: params.historical_yield_tha || 0
     });
@@ -218,9 +219,9 @@ export const yieldService = {
     const base = (hist > 0 && hist <= baseStandard * 1.5) ? hist : baseStandard;
     const safeArea = Math.max(0.1, Number(payload.farm_area_ha) || 2.5);
 
-    const N = Number.isFinite(Number(payload.soil_n)) ? Number(payload.soil_n) : 40;
+    const N = Number.isFinite(Number(payload.soil_n)) ? Number(payload.soil_n) : 190;
     const P = Number.isFinite(Number(payload.soil_p)) ? Number(payload.soil_p) : 25;
-    const K = Number.isFinite(Number(payload.soil_k)) ? Number(payload.soil_k) : 30;
+    const K = Number.isFinite(Number(payload.soil_k)) ? Number(payload.soil_k) : 215;
     const ph = Number.isFinite(Number(payload.soil_ph)) ? Number(payload.soil_ph) : 6.5;
     const soilMoisture = Number.isFinite(Number(payload.soil_moisture_pct)) ? Number(payload.soil_moisture_pct) : 35;
     const temp = Number.isFinite(Number(payload.temperature_c)) ? Number(payload.temperature_c) : 28;
@@ -228,7 +229,8 @@ export const yieldService = {
     const humidity = Number.isFinite(Number(payload.humidity_pct)) ? Number(payload.humidity_pct) : 70;
     const gdd = Number.isFinite(Number(payload.gdd)) ? Number(payload.gdd) : 1200;
 
-    const npkRatio = (Math.min(1.15, Math.max(0.85, N / 70)) + Math.min(1.15, Math.max(0.85, P / 50)) + Math.min(1.15, Math.max(0.85, K / 80))) / 3;
+    // ICAR kg/ha normalization (N ~190, P ~25, K ~215)
+    const npkRatio = (Math.min(1.15, Math.max(0.85, N / 190)) + Math.min(1.15, Math.max(0.85, P / 25)) + Math.min(1.15, Math.max(0.85, K / 215))) / 3;
     const phPen = ph < 6.0 || ph > 7.5 ? 0.94 : 1.02;
     const moistMod = soilMoisture >= 25 && soilMoisture <= 45 ? 1.02 : 0.96;
 

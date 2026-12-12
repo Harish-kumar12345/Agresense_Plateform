@@ -143,7 +143,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Brand Logo & Wordmark */}
           <div
             className="flex items-center gap-3 cursor-pointer group select-none"
-            onClick={() => onSelectView('dashboard')}
+            onClick={() => onSelectView(user?.role === 'officer' ? 'officer' : 'dashboard')}
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-emerald-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 border border-emerald-300/30 group-hover:scale-105 transition-transform duration-200">
               <Sprout className="w-5 h-5 text-slate-950" />

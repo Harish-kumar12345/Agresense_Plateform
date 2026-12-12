@@ -3,7 +3,7 @@ const { Scheme } = require('../models/Scheme');
 
 async function getWeather(req, res) {
   try {
-    const { location } = req.params;
+    const location = typeof req.params.location === 'string' ? req.params.location.trim() : '';
     if (!location) return res.status(400).json({ error: 'location is required' });
 
     // Geocode the location to lat/lon
@@ -55,8 +55,8 @@ const AGMARKNET_TIMESERIES = require('../data/agmarknet_historical_timeseries.js
 
 async function getMarketPrices(req, res) {
   try {
-    const { crop } = req.params;
-    const cropLower = String(crop || 'Rice').toLowerCase();
+    const rawCrop = typeof req.params.crop === 'string' && req.params.crop.trim() ? req.params.crop.trim() : 'Rice';
+    const cropLower = rawCrop.toLowerCase();
 
     // Query authentic Agmarknet modal price
     const matchedKey = Object.keys(AGMARKNET_TIMESERIES).find(
@@ -83,7 +83,19 @@ async function getMarketPrices(req, res) {
 
 async function getSchemes(req, res) {
   try {
-    const { state, category, search } = req.query || {};
+    const rawState = req.query?.state;
+    const rawCategory = req.query?.category;
+    const rawSearch = req.query?.search;
+    if (
+      (rawState !== undefined && typeof rawState !== 'string') ||
+      (rawCategory !== undefined && typeof rawCategory !== 'string') ||
+      (rawSearch !== undefined && typeof rawSearch !== 'string')
+    ) {
+      return res.status(400).json({ success: false, error: 'Query filters must be strings' });
+    }
+    const state = rawState;
+    const category = rawCategory;
+    const search = rawSearch;
     let allSchemes = fallbackSchemes;
 
     const mongoose = require('mongoose');
@@ -95,8 +107,8 @@ async function getSchemes(req, res) {
     }
 
     // Filter by State if requested (include 'All India' central schemes alongside state-specific ones)
-    if (state && String(state).toLowerCase() !== 'all') {
-      const sLower = String(state).toLowerCase();
+    if (state && state.trim() && state.toLowerCase().trim() !== 'all') {
+      const sLower = state.toLowerCase().trim();
       allSchemes = allSchemes.filter(s => {
         const st = String(s.state || 'All India').toLowerCase();
         return st === 'all india' || st.includes(sLower) || sLower.includes(st);
@@ -104,18 +116,18 @@ async function getSchemes(req, res) {
     }
 
     // Filter by Category if requested
-    if (category && String(category).toLowerCase() !== 'all') {
-      const cLower = String(category).toLowerCase();
-      allSchemes = allSchemes.filter(s => s.category?.toLowerCase() === cLower);
+    if (category && category.trim() && category.toLowerCase().trim() !== 'all') {
+      const cLower = category.toLowerCase().trim();
+      allSchemes = allSchemes.filter(s => typeof s.category === 'string' && s.category.toLowerCase() === cLower);
     }
 
     // Keyword Search
     if (search && search.trim()) {
       const term = search.toLowerCase().trim();
       allSchemes = allSchemes.filter(s =>
-        s.name?.toLowerCase().includes(term) ||
-        s.title?.toLowerCase().includes(term) ||
-        s.description?.toLowerCase().includes(term)
+        (typeof s.name === 'string' && s.name.toLowerCase().includes(term)) ||
+        (typeof s.title === 'string' && s.title.toLowerCase().includes(term)) ||
+        (typeof s.description === 'string' && s.description.toLowerCase().includes(term))
       );
     }
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Loader2 } from 'lucide-react';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'hero' | 'secondary' | 'outline' | 'ghost' | 'glass' | 'harvest' | 'sky' | 'forest' | 'destructive' | 'danger';
+  variant?: 'primary' | 'hero' | 'secondary' | 'outline' | 'ghost' | 'glass' | 'harvest' | 'sky' | 'forest' | 'indigo' | 'destructive' | 'danger';
   size?: 'sm' | 'md' | 'lg';
   radius?: 'sm' | 'md' | 'lg' | 'xl' | 'full' | 'asymmetric';
   loading?: boolean;
@@ -54,6 +54,7 @@ export const Button: React.FC<ButtonProps> = ({
     primary: "bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-md shadow-emerald-950/30 hover:shadow-lg hover:shadow-emerald-600/30 border border-emerald-500/40",
     forest: "bg-emerald-700 hover:bg-emerald-600 text-white font-semibold shadow-md shadow-emerald-950/40 border border-emerald-400/30",
     sky: "bg-sky-600 hover:bg-sky-500 text-white font-semibold shadow-md shadow-sky-950/40 border border-sky-400/30",
+    indigo: "bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-md shadow-indigo-950/40 border border-indigo-400/30",
     harvest: "bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shadow-md shadow-amber-950/40 hover:shadow-lg hover:shadow-amber-500/30 border border-amber-300/50",
     secondary: "bg-slate-800/90 hover:bg-slate-700 text-slate-100 border border-white/12 shadow-sm hover:text-white",
     outline: "bg-transparent hover:bg-white/[0.06] text-slate-200 border border-white/20 hover:border-white/35",

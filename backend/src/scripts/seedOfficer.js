@@ -6,8 +6,12 @@ const { User } = require('../models/User');
 
 async function main() {
   await connectToDatabase();
-  const email = process.env.SEED_OFFICER_EMAIL || 'officer@example.com';
-  const password = process.env.SEED_OFFICER_PASSWORD || 'password123';
+  const email = process.env.SEED_OFFICER_EMAIL;
+  const password = process.env.SEED_OFFICER_PASSWORD;
+  if (!email || !password) {
+    console.error('Missing SEED_OFFICER_EMAIL or SEED_OFFICER_PASSWORD environment variables.');
+    process.exit(1);
+  }
   const existing = await User.findOne({ email });
   if (existing) {
     console.log('Officer already exists:', email);

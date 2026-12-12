@@ -196,13 +196,16 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
               <form onSubmit={handleSignup} className="space-y-3.5">
                 {/* Full Name */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                  <label htmlFor="signup-name" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                     Full Name
                   </label>
                   <div className="relative flex items-center">
                     <User className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
+                      id="signup-name"
+                      name="name"
                       type="text"
+                      autoComplete="name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
@@ -215,13 +218,16 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
                 {/* Farmer: Phone Number */}
                 {isFarmer && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                    <label htmlFor="signup-phone" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                       Phone Number
                     </label>
                     <div className="relative flex items-center">
                       <Phone className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                       <input
+                        id="signup-phone"
+                        name="phone"
                         type="tel"
+                        autoComplete="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
@@ -235,12 +241,14 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
                 {/* Farmer: District/Village */}
                 {isFarmer && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                    <label htmlFor="signup-district" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                       District / Village
                     </label>
                     <div className="relative flex items-center">
                       <MapPin className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                       <input
+                        id="signup-district"
+                        name="district"
                         type="text"
                         value={district}
                         onChange={(e) => setDistrict(e.target.value)}
@@ -255,12 +263,14 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
                 {/* Officer: Officer ID */}
                 {isOfficer && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                    <label htmlFor="signup-officer-id" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                       Officer ID
                     </label>
                     <div className="relative flex items-center">
                       <Hash className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                       <input
+                        id="signup-officer-id"
+                        name="officerId"
                         type="text"
                         value={officerId}
                         onChange={(e) => setOfficerId(e.target.value)}
@@ -275,12 +285,14 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
                 {/* Officer: Department */}
                 {isOfficer && (
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                    <label htmlFor="signup-department" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                       Department
                     </label>
                     <div className="relative flex items-center">
                       <Building2 className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                       <input
+                        id="signup-department"
+                        name="department"
                         type="text"
                         value={department}
                         onChange={(e) => setDepartment(e.target.value)}
@@ -294,13 +306,16 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
 
                 {/* Email */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                  <label htmlFor="signup-email" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                     {isOfficer ? 'Official Email Address' : 'Email Address'}
                   </label>
                   <div className="relative flex items-center">
                     <Mail className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
+                      id="signup-email"
+                      name="email"
                       type="email"
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       autoCapitalize="none"
@@ -315,13 +330,16 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
 
                 {/* Password */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                  <label htmlFor="signup-password" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                     Password
                   </label>
                   <div className="relative flex items-center">
                     <Lock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
+                      id="signup-password"
+                      name="password"
                       type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       className="w-full pl-10 pr-11 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
@@ -340,13 +358,16 @@ export function Signup({ role, onChangeRole, onSignup, onSwitchToLogin }: Signup
 
                 {/* Confirm Password */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                  <label htmlFor="signup-confirm-password" className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                     Confirm Password
                   </label>
                   <div className="relative flex items-center">
                     <Lock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     <input
+                      id="signup-confirm-password"
+                      name="confirmPassword"
                       type={showConfirmPassword ? "text" : "password"}
+                      autoComplete="new-password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       className="w-full pl-10 pr-11 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"

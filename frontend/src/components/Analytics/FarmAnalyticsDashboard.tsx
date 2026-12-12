@@ -387,7 +387,7 @@ export const FarmAnalyticsDashboard: React.FC<FarmAnalyticsDashboardProps> = ({
               <BarChart data={soilHealth.npkStatus} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
                 <XAxis dataKey="nutrient" tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis domain={[0, 60]} tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis domain={[0, 'auto']} tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <Tooltip
                   content={({ active, payload, label }) => {
                     if (active && payload && payload.length) {
@@ -396,7 +396,7 @@ export const FarmAnalyticsDashboard: React.FC<FarmAnalyticsDashboardProps> = ({
                           <p className="font-bold text-white">{label}</p>
                           {payload.map((p, idx) => (
                             <p key={idx} style={{ color: p.color }} className="font-semibold">
-                              {p.name}: {p.value}%
+                              {p.name}: {p.value} kg/ha
                             </p>
                           ))}
                         </div>
@@ -406,8 +406,8 @@ export const FarmAnalyticsDashboard: React.FC<FarmAnalyticsDashboardProps> = ({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
-                <Bar dataKey="current" name="Current Level (%)" fill="#a855f7" radius={[6, 6, 0, 0]} maxBarSize={36} />
-                <Bar dataKey="optimal" name="Target Optimal (%)" fill="#475569" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="current" name="Current Level (kg/ha)" fill="#a855f7" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                <Bar dataKey="optimal" name="ICAR Target (kg/ha)" fill="#475569" radius={[6, 6, 0, 0]} maxBarSize={36} />
               </BarChart>
             </ResponsiveContainer>
           </div>
