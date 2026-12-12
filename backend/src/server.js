@@ -38,6 +38,7 @@ const alertRoutes = require('./routes/alerts');
 const authRoutes = require('./routes/auth');
 const mandiRoutes = require('./routes/mandi');
 const soilRoutes = require('./routes/soil');
+const landRoutes = require('./routes/land');
 const { initChatSockets } = require('./sockets/chat');
 const { setIo } = require('./utils/io');
 
@@ -127,6 +128,7 @@ app.use('/api/alerts', alertRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/mandi', mandiRoutes);
 app.use('/api/soil', soilRoutes);
+app.use('/api/land', landRoutes);
 
 // Socket.io initialization
 initChatSockets(io);

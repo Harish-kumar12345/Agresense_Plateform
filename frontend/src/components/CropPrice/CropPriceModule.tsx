@@ -32,6 +32,9 @@ import {
 } from 'recharts';
 import {
   cropPriceService,
+  CropPriceRecord,
+  MandiComparison,
+  PriceHistoryPoint,
   PriceAlert,
   RevenueEstimate
 } from '../../services/cropPriceService';
@@ -70,6 +73,7 @@ interface CropPriceModuleProps {
     city: string;
     country: string;
     state?: string;
+    district?: string;
   };
   crop?: string;
 }

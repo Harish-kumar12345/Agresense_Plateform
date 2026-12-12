@@ -509,7 +509,7 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
         <div className="px-6 py-2 bg-emerald-950/40 border-t border-emerald-500/30 flex items-center justify-between text-xs text-emerald-300">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-            <span>Listening to voice query in {language === 'ml' ? 'Malayalam' : 'English'}...</span>
+            <span>Listening to voice query in English...</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="w-1 h-3 bg-emerald-400 rounded-full animate-pulse"></span>
@@ -553,7 +553,7 @@ export const Chat: React.FC<ChatProps> = ({ activeFarm, location, crop, onBack }
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyPress={handleKeyPress}
-              placeholder={language === 'ml' ? 'ഇവിടെ ടൈപ്പ് ചെയ്യുക...' : 'Ask about crop health, pest diagnosis, or irrigation...'}
+              placeholder="Ask about crop health, pest diagnosis, or irrigation..."
               className="w-full px-4 py-3 bg-slate-900 border border-white/10 rounded-xl text-sm text-white placeholder:text-slate-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none transition-all"
             />
           </div>

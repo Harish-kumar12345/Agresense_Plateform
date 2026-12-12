@@ -94,7 +94,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
         setInputN(Math.round(data.soilData.nitrogen || 190));
         setInputP(Math.round(data.soilData.phosphorus || 25));
         setInputK(Math.round(data.soilData.potassium || 215));
-        setInputPh(Number((data.soilData.ph || 6.5).toFixed(1)));
+        setInputPh(Math.round((data.soilData.ph || 6.5) * 10) / 10);
         setInputMoisture(Math.round(data.soilData.moisture || 35));
         setInputOrganic(Number((data.soilData.organic_matter || 1.8).toFixed(2)));
         setInputSoilType(data.soilData.type || 'Clay Loam');
@@ -118,7 +118,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
     const n = Number(inputN);
     const p = Number(inputP);
     const k = Number(inputK);
-    const ph = Number(inputPh);
+    const ph = Math.round(Number(inputPh) * 10) / 10;
     const m = Number(inputMoisture);
     const oc = Number(inputOrganic);
 
@@ -385,7 +385,7 @@ export const SoilAnalysisModule: React.FC<SoilAnalysisModuleProps> = ({
                       min={0}
                       max={14}
                       value={inputPh}
-                      onChange={(e) => setInputPh(Number(e.target.value))}
+                      onChange={(e) => setInputPh(Math.round(Number(e.target.value) * 10) / 10)}
                       className="w-full px-3 py-2 bg-[#070D0A] border border-emerald-900/60 rounded-xl text-white font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
                     />
                   </div>

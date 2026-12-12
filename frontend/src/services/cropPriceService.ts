@@ -378,7 +378,7 @@ export const cropPriceService = {
           maxPrice:    Math.round(modal * 1.07),
           unit:        'Quintal',
           arrivalTons: [120, 85, 210, 95][i],
-          trend:       ['up', 'up', 'stable', 'down'][i],
+          trend:       (['up', 'up', 'stable', 'down'] as const)[i],
           lastUpdated: today,
         };
       })

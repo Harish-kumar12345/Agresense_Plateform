@@ -33,6 +33,7 @@ import { DiseaseRiskModule } from './Disease/DiseaseRiskModule';
 import { YieldPredictionModule } from './Yield/YieldPredictionModule';
 import { FertilizerPesticideModule } from './Inventory/FertilizerPesticideModule';
 import { weatherService } from '../services/weatherService';
+import { API_PREFIX } from '../services/apiClient';
 import { soilService } from '../services/soilService';
 import { yieldService } from '../services/yieldService';
 import { diseaseRiskService } from '../services/diseaseRiskService';
@@ -309,39 +310,26 @@ const fetchLandData = async (
     clearTimeout(elevTimer);
   }
 
-  // 2. Query OpenStreetMap Overpass API for nearest waterway / water body within 5 km
+  // 2. Query backend proxy for nearest waterway / water body within 5 km (cached & resilient)
   let nearestWaterSource = 1.5;
   let irrigationAccess = Boolean(farmDetails?.irrigation_type && farmDetails.irrigation_type !== 'Rainfed');
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const overpassQuery = `[out:json][timeout:3];(way["waterway"~"river|canal|stream|drain"](around:5000,${lat},${lon});way["natural"="water"](around:5000,${lat},${lon}););out center 5;`;
-    const osmRes = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: controller.signal
-    });
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const osmRes = await fetch(
+      `${API_PREFIX}/land/water-proximity?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+      { signal: controller.signal }
+    );
     clearTimeout(timer);
     if (osmRes.ok) {
       const osmData = await osmRes.json();
-      const elements = Array.isArray(osmData?.elements) ? osmData.elements : [];
-      let minDist = Infinity;
-      for (const el of elements) {
-        const cLat = el.center?.lat ?? el.lat;
-        const cLon = el.center?.lon ?? el.lon;
-        if (typeof cLat === 'number' && typeof cLon === 'number') {
-          const d = haversineKm(lat, lon, cLat, cLon);
-          if (d < minDist) minDist = d;
-        }
-      }
-      if (Number.isFinite(minDist)) {
-        nearestWaterSource = Math.round(minDist * 10) / 10;
+      if (typeof osmData?.nearestWaterKm === 'number' && Number.isFinite(osmData.nearestWaterKm)) {
+        nearestWaterSource = Math.round(osmData.nearestWaterKm * 10) / 10;
         if (nearestWaterSource <= 2.5) irrigationAccess = true;
       }
     }
   } catch (e) {
-    // Fallback if Overpass API times out or is rate-limited
+    // Fallback if backend proxy is temporarily unreachable
   }
 
   // 3. Derive erosion, flood, and drought risk from live terrain, weather, and soil telemetry

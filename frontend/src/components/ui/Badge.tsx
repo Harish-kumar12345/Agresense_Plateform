@@ -2,7 +2,7 @@ import React from 'react';
 import { CategoryTone } from '../../styles/design-tokens';
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
-  variant?: 'emerald' | 'amber' | 'sky' | 'rose' | 'indigo' | 'slate' | 'outline' | 'weather' | 'soil' | 'yield' | 'price' | 'disease' | 'inventory' | 'farm' | 'harvest' | 'default';
+  variant?: 'emerald' | 'amber' | 'sky' | 'rose' | 'indigo' | 'slate' | 'outline' | 'weather' | 'soil' | 'yield' | 'price' | 'disease' | 'inventory' | 'farm' | 'harvest' | 'forest' | 'glass' | 'default';
   tone?: CategoryTone;
   size?: 'sm' | 'md' | 'lg';
   shape?: 'pill' | 'tag' | 'live';
@@ -54,6 +54,8 @@ export const Badge: React.FC<BadgeProps> = ({
     inventory: 'bg-indigo-950/60 text-indigo-300 border-indigo-500/40 shadow-xs',
     
     slate: 'bg-slate-900/80 text-slate-200 border-white/15 shadow-xs',
+    forest: 'bg-emerald-950/60 text-emerald-300 border-emerald-500/40 shadow-xs',
+    glass: 'bg-white/5 text-slate-200 border-white/15 backdrop-blur-md',
     default: 'bg-slate-900/80 text-slate-200 border-white/15 shadow-xs',
     outline: 'bg-transparent text-slate-200 border-white/25',
   };

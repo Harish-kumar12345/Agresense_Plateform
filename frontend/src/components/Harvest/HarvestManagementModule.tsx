@@ -248,7 +248,7 @@ export const HarvestManagementModule: React.FC<HarvestManagementModuleProps> = (
           liveTemp = weather.current.temperature_c;
           livePrecip = weather.current.precipitation_mm;
           liveHum = weather.current.relative_humidity;
-          liveCondition = weather.current.condition || 'Clear Sky';
+          liveCondition = weather.current.description || 'Clear Sky';
 
           setWeatherTelemetry({
             temperature_c: liveTemp,

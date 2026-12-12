@@ -18,6 +18,7 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { AnimatedCounter } from '../Common/AnimatedCounter';
 import { colors, motionPresets } from '../../styles/design-tokens';
+import { API_URL as API_BASE } from '../../services/apiClient';
 
 // Custom Leaflet pins for user farm and centers
 const farmIcon = L.divIcon({
@@ -112,7 +113,6 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
     try {
-      const { API_URL: API_BASE } = await import('../../services/apiClient');
       const res = await fetch(`${API_BASE}/krishi-seva-kendra?latitude=${safeLat}&longitude=${safeLon}&category=${selectedCategory}&search=${encodeURIComponent(searchQuery)}`, {
         signal: controller.signal
       });
@@ -226,7 +226,10 @@ export const KrishiSevaKendraModule: React.FC<KrishiSevaKendraModuleProps> = ({
               </span>
               <span className="text-slate-700">•</span>
               <Badge variant="emerald" size="sm">
-                <AnimatedCounter value={centers.length} suffix=" Centers Found Nearby" />
+                <AnimatedCounter
+                  value={centers.length}
+                  suffix={centers.length === 1 ? ' Center Found Nearby' : ' Centers Found Nearby'}
+                />
               </Badge>
             </div>
           </div>

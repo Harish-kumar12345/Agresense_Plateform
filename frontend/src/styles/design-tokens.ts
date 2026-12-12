@@ -219,11 +219,11 @@ export const motionPresets = {
   },
   item: {
     hidden: { opacity: 0, y: 10 },
-    visible: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] } },
-    show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] } }
+    visible: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] as const } },
+    show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.16, 1, 0.3, 1] as const } }
   },
   hoverLift: {
     scale: 1.015,
-    transition: { duration: 0.15, ease: [0.16, 1, 0.3, 1] }
+    transition: { duration: 0.15, ease: [0.16, 1, 0.3, 1] as const }
   }
 };

@@ -11,6 +11,7 @@ export type CurrentWeather = {
   pressure_mb: number;
   visibility_km: number;
   cloud_cover: number;
+  uv_index?: number;
   description: string;
   weather_code: number;
 };

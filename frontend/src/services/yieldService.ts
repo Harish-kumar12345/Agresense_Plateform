@@ -38,6 +38,7 @@ export type YieldPredictionResult = {
   predictedYieldPerHectare: number;
   totalProductionTons: number;
   confidenceScore: number;
+  confidenceLevel?: string;
   harvestWindow: string;
   featureImportance: FeatureImportance[];
   historicalSeries: HistoricalYieldData[];

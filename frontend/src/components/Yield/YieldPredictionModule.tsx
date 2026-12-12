@@ -102,7 +102,7 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
       if (features) {
         setSimN(Math.round(Number(features.soil_n) || 190));
         setSimMoisture(Math.round(Number(features.soil_moisture_pct) || 35));
-        setSimPh(Number(Number(features.soil_ph || 6.8).toFixed(1)));
+        setSimPh(Math.round(Number(features.soil_ph || 6.8) * 10) / 10);
       }
 
       // Track data source label
@@ -127,14 +127,15 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
   }, [safeLat, safeLon, farmArea, selectedCrop]);
 
   const handleSliderChange = (nVal: number, moistVal: number, phVal: number) => {
+    const roundedPh = Math.round(phVal * 10) / 10;
     setSimN(nVal);
     setSimMoisture(moistVal);
-    setSimPh(phVal);
+    setSimPh(roundedPh);
 
     if (prediction) {
       const base = prediction.regionalAvg;
       const nRatio = Math.min(1.25, Math.max(0.75, nVal / 190));
-      const phPen = phVal < 6.0 || phVal > 7.5 ? 0.92 : 1.04;
+      const phPen = roundedPh < 6.0 || roundedPh > 7.5 ? 0.92 : 1.04;
       const moistMod = moistVal >= 25 && moistVal <= 45 ? 1.05 : 0.95;
 
       const simY = Number((base * nRatio * phPen * moistMod).toFixed(2));
@@ -178,7 +179,7 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
               </h1>
               {prediction && (
                 <Badge variant="harvest" size="md">
-                  {prediction.confidenceLevel} Confidence ({prediction.confidenceScore}%)
+                  {prediction.confidenceLevel || (prediction.confidenceScore >= 85 ? 'High' : 'Moderate')} Confidence ({prediction.confidenceScore}%)
                 </Badge>
               )}
               <Badge variant="emerald" size="md">
@@ -313,7 +314,7 @@ export const YieldPredictionModule: React.FC<YieldPredictionModuleProps> = ({
                   Algorithm Reliability Index
                 </span>
                 <span className="agri-pill agri-pill-emerald">
-                  {prediction.confidenceLevel}
+                  {prediction.confidenceLevel || (prediction.confidenceScore >= 85 ? 'High' : 'Moderate')}
                 </span>
               </div>
 
